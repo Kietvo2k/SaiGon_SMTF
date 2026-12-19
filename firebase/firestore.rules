@@ -1,0 +1,221 @@
+rules_version = '2';
+
+// Security Rules Firestore cho SaiGon SMTF (PLAN-2026-12 §4.2, lát M1-FIREBASE).
+// Vai trò lấy từ custom claim `role` (citizen, officer, commander, admin, station).
+// Mọi thay đổi trạng thái, điểm, thanh toán, cán bộ đi qua Vercel Function (Admin SDK
+// bỏ qua rules); client không ghi trực tiếp các trường đó.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Helpers ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function hasRole(wanted) {
+      return signedIn()
+        && ('role' in request.auth.token)
+        && request.auth.token.role == wanted;
+    }
+
+    function hasAnyRole(wanted) {
+      return signedIn()
+        && ('role' in request.auth.token)
+        && request.auth.token.role in wanted;
+    }
+
+    function isStaff() {
+      return hasAnyRole(['officer', 'commander', 'admin']);
+    }
+
+    function isCommanderOrAdmin() {
+      return hasAnyRole(['commander', 'admin']);
+    }
+
+    function profilePath(uid) {
+      return /databases/$(database)/documents/profiles/$(uid);
+    }
+
+    function linkedPlatesOf(uid) {
+      return exists(profilePath(uid)) && ('linkedPlates' in get(profilePath(uid)).data)
+        ? get(profilePath(uid)).data.linkedPlates
+        : [];
+    }
+
+    function smallString(value, maxLength) {
+      return value is string && value.size() <= maxLength;
+    }
+
+    // Giới hạn kích thước tài liệu phiên: tối đa 32 trường (Map.size của rules là số
+    // khoá); trần 1 MiB mỗi tài liệu của Firestore vẫn áp thêm. Ngôn ngữ Rules không có
+    // vòng lặp trên khoá nên giới hạn theo số trường + một số trường đã biết bên dưới.
+    function sessionWithinLimits(data) {
+      return data.keys().size() <= 32
+        && (!('payload' in data) || smallString(data.payload, 8192))
+        && (!('note' in data) || smallString(data.note, 1024))
+        && (!('status' in data) || smallString(data.status, 32));
+    }
+
+    function validViolationCreate(d) {
+      return d.keys().hasOnly([
+          'id', 'violation_code', 'status', 'plate', 'plate_format', 'vehicle_class',
+          'vehicle_color', 'vehicle_id', 'cycle_id', 'owner_name', 'owner_phone',
+          'is_scenario_plate', 'occurred_at', 'node_id', 'node_osm_id', 'node_label',
+          'camera_id', 'confidence', 'penalty', 'sim', 'created_at', 'updated_at'
+        ])
+        && d.keys().hasAll([
+          'id', 'violation_code', 'status', 'plate', 'vehicle_class',
+          'occurred_at', 'node_id', 'camera_id', 'created_at'
+        ])
+        && d.status == 'needs_review'
+        && smallString(d.id, 80)
+        && smallString(d.plate, 24)
+        && smallString(d.violation_code, 32)
+        && smallString(d.node_id, 32)
+        && smallString(d.camera_id, 32)
+        && smallString(d.occurred_at, 40);
+    }
+
+    function validEventCreate(d) {
+      return d.keys().hasOnly(['seq', 'type', 'at', 'actor', 'role', 'target_type', 'target_id', 'payload'])
+        && d.keys().hasAll(['seq', 'type', 'at', 'actor', 'role'])
+        && d.seq is int
+        && d.seq > 0
+        && smallString(d.type, 64)
+        && smallString(d.at, 40)
+        && smallString(d.actor, 80)
+        && smallString(d.role, 32);
+    }
+
+    function validComplaintCreate(d) {
+      return d.keys().hasOnly([
+          'id', 'violation_id', 'user_id', 'kind', 'message', 'status', 'created_at', 'updated_at'
+        ])
+        && d.keys().hasAll(['id', 'violation_id', 'user_id', 'kind', 'message', 'status', 'created_at'])
+        && d.user_id == request.auth.uid
+        && d.status == 'open'
+        && d.kind in ['priority_vehicle', 'wrong_plate', 'other']
+        && smallString(d.id, 80)
+        && smallString(d.violation_id, 80)
+        && d.violation_id.matches('^[A-Za-z0-9_-]+$')
+        && smallString(d.message, 2000)
+        && exists(/databases/$(database)/documents/violations/$(d.violation_id))
+        && (get(/databases/$(database)/documents/violations/$(d.violation_id)).data.plate in linkedPlatesOf(request.auth.uid));
+    }
+
+    function profileFieldsOk(d) {
+      return smallString(d.fullName, 120)
+        && (!('phone' in d) || smallString(d.phone, 32))
+        && (!('email' in d) || smallString(d.email, 254));
+    }
+
+    // ---------- violations ----------
+    // Đọc: cán bộ (officer/commander/admin) đọc tất cả; công dân chỉ đọc vi phạm
+    // thuộc biển đã liên kết trong hồ sơ của chính mình.
+    // Ghi: trạm (role station) chỉ tạo mới ở trạng thái needs_review; không client nào
+    // sửa/xoá được (chuyển trạng thái do Function thực hiện).
+    match /violations/{id} {
+      allow read: if isStaff()
+        || (hasRole('citizen') && resource.data.plate in linkedPlatesOf(request.auth.uid));
+      allow create: if hasRole('station') && validViolationCreate(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // ---------- payments ----------
+    // Chỉ Function ghi; công dân đọc biên lai của mình, cán bộ đọc tất cả.
+    match /payments/{id} {
+      allow read: if isStaff()
+        || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow write: if false;
+    }
+
+    // ---------- complaints ----------
+    // Công dân tạo khiếu nại của chính mình cho vi phạm thuộc biển đã liên kết,
+    // trạng thái ban đầu `open`; Function xử lý (đổi trạng thái/kết quả).
+    match /complaints/{id} {
+      allow read: if isStaff()
+        || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if hasRole('citizen') && validComplaintCreate(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // ---------- profiles ----------
+    // Công dân tự sửa trường hồ sơ của mình; `points`, `linkedPlates` và các trường
+    // khác chỉ Function (Admin SDK) được ghi.
+    match /profiles/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isStaff());
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['fullName', 'phone', 'email', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['fullName', 'updatedAt'])
+        && profileFieldsOk(request.resource.data);
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['fullName', 'phone', 'email', 'updatedAt'])
+        && profileFieldsOk(request.resource.data);
+      allow delete: if false;
+    }
+
+    // ---------- officers ----------
+    // Chỉ Function ghi (duyệt, vai trò); cán bộ đọc hồ sơ của mình, chỉ huy/quản trị đọc tất cả.
+    match /officers/{uid} {
+      allow read: if signedIn()
+        && (request.auth.uid == uid || isCommanderOrAdmin());
+      allow write: if false;
+    }
+
+    // ---------- events ----------
+    // Chỉ thêm, không sửa/xoá: Function ghi qua Admin SDK; trạm được thêm sự kiện mới.
+    // Client chỉ đọc. Sửa/xoá bị chặn với mọi client.
+    match /events/{seq} {
+      allow read: if signedIn();
+      allow create: if hasRole('station') && validEventCreate(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // ---------- sessions/{uid} ----------
+    // Không gian riêng của phiên public (kể cả Anonymous Auth): chỉ chủ phiên đọc/ghi,
+    // có giới hạn số trường và kích thước giá trị.
+    match /sessions/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && sessionWithinLimits(request.resource.data);
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && sessionWithinLimits(request.resource.data);
+    }
+
+    match /sessions/{uid}/{rest=**} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && sessionWithinLimits(request.resource.data);
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && sessionWithinLimits(request.resource.data);
+    }
+
+    // ---------- catalog mirror (đọc từ seed) ----------
+    match /junctions/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /cameras/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /meta/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Mặc định từ chối mọi thứ chưa khai báo.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

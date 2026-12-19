@@ -1,0 +1,31 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "live": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+    },
+
+    "commands": {
+      ".read": "auth != null",
+      ".write": false,
+      "$commandId": {
+        "status": {
+          ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now && data.exists() && newData.exists() && (newData.val() === 'applied' || newData.val() === 'rejected')"
+        },
+        "ack": {
+          ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now && root.child('commands').child($commandId).exists() && newData.exists()"
+        }
+      }
+    },
+
+    "station": {
+      "lease": {
+        ".read": "auth != null",
+        ".write": "auth != null && (auth.token.role === 'station' || auth.token.role === 'officer' || auth.token.role === 'commander' || auth.token.role === 'admin' || (auth.token.role === null && auth.token.firebase.sign_in_provider !== 'anonymous')) && ( !data.exists() || !data.child('holder').exists() || data.child('holder').val() === '' || !data.child('expires_at').exists() || data.child('holder').val() === auth.uid || data.child('expires_at').val() < now ) && newData.exists() && newData.child('holder').val() === auth.uid && newData.child('expires_at').isNumber() && newData.child('expires_at').val() > now"
+      }
+    }
+  }
+}

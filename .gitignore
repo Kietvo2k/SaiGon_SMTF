@@ -75,3 +75,12 @@ work/hardtest/
 
 # Workspace cục bộ (M0-DOCS): tệp trạng thái, log và báo cáo tạm; không theo dõi trong Git.
 work/
+
+# Firebase Emulator (M1-FIREBASE): log, bản xuất và cache cục bộ.
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+firebase-export-*/
+database-debug.log*
+ui-debug.log*
+pubsub-debug.log*
