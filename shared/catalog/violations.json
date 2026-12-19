@@ -1,0 +1,17 @@
+{
+  "fallbackLabel": "Vi phạm giao thông khác",
+  "codes": [
+    { "code": "RED-LIGHT", "label": "Không chấp hành hiệu lệnh của đèn tín hiệu giao thông", "group": "signal" },
+    { "code": "WRONG-WAY", "label": "Đi ngược chiều đường một chiều", "group": "agent" },
+    { "code": "LANE", "label": "Đi không đúng phần đường, làn đường", "group": "behavior" },
+    { "code": "SPEED", "label": "Chạy quá tốc độ quy định", "group": "behavior" },
+    { "code": "PARK", "label": "Dừng, đỗ xe trái quy định", "group": "behavior" },
+    { "code": "WRONG-TURN", "label": "Rẽ, quay đầu nơi có biển cấm", "group": "behavior" },
+    { "code": "NO-HELMET", "label": "Không đội mũ bảo hiểm khi điều khiển xe máy", "group": "trait" },
+    { "code": "OVERLOAD", "label": "Chở quá số người quy định", "group": "trait" },
+    { "code": "PHONE", "label": "Sử dụng điện thoại khi đang lái xe", "group": "trait" },
+    { "code": "NO-SEATBELT", "label": "Không thắt dây đai an toàn khi lái xe", "group": "trait" },
+    { "code": "STOP-LINE", "label": "Không chấp hành vạch kẻ đường (dừng quá vạch)", "group": "signal" },
+    { "code": "NO-PRIORITY", "label": "Không nhường đường cho xe ưu tiên", "group": "priority" }
+  ]
+}

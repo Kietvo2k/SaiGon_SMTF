@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smtf.local/catalog/schema/scenarios.schema.json",
+  "title": "Kịch bản và biển số kịch bản",
+  "type": "object",
+  "required": ["laneBlockJunctionId", "plates"],
+  "additionalProperties": false,
+  "properties": {
+    "laneBlockJunctionId": { "type": "string", "pattern": "^[A-Z]{2}-[0-9]{2}$" },
+    "plates": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/plate" }
+    }
+  },
+  "$defs": {
+    "plate": {
+      "type": "object",
+      "required": ["slot", "gen", "plate", "vehicle_class"],
+      "additionalProperties": false,
+      "properties": {
+        "slot": { "type": "integer", "minimum": 1 },
+        "gen": { "type": "integer", "minimum": 0 },
+        "plate": { "type": "string", "minLength": 6 },
+        "vehicle_class": { "type": "string", "enum": ["car", "motorbike"] }
+      }
+    }
+  }
+}

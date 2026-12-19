@@ -1,9 +1,15 @@
 {
   "name": "saigon-smtf",
   "private": true,
+  "workspaces": [
+    "shared",
+    "outputs/smart-traffic/web"
+  ],
   "scripts": {
     "agent:start": "node scripts/agent/start.mjs",
-    "check": "npm run check:docs && node scripts/hardtest/run.mjs --profile ci",
+    "gen:catalog": "node shared/scripts/gen-catalog.mjs",
+    "test:shared": "node --test shared/test/*.test.mjs shared/ai/*.test.mjs shared/ports/*.test.mjs scripts/model/*.test.mjs scripts/perf/*.test.mjs",
+    "check": "npm run check:docs && npm run test:shared && node scripts/hardtest/run.mjs --profile ci",
     "check:docs": "node scripts/agent/check-docs.mjs",
     "model:eval": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/model/eval.mjs",
     "model:fetch": "node scripts/model/fetch-yolox.mjs",

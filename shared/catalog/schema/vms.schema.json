@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smtf.local/catalog/schema/vms.schema.json",
+  "title": "Bảng thông tin VMS",
+  "type": "object",
+  "required": ["boards", "modes", "textMax"],
+  "additionalProperties": false,
+  "properties": {
+    "boards": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^VMS-[0-9]{2}$" }
+    },
+    "modes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["auto", "manual"] }
+    },
+    "textMax": { "type": "integer", "minimum": 1 }
+  }
+}

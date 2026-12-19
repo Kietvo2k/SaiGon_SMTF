@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smtf.local/catalog/schema/penalties.schema.json",
+  "title": "Mức phạt và điểm GPLX theo NĐ 168/2024",
+  "type": "object",
+  "required": ["currency", "unverified", "vehicleClassGroups", "rules"],
+  "additionalProperties": false,
+  "properties": {
+    "currency": { "type": "string", "const": "VND" },
+    "unverified": { "$ref": "#/$defs/policy" },
+    "vehicleClassGroups": {
+      "type": "object",
+      "required": ["car", "motorbike"],
+      "additionalProperties": false,
+      "properties": {
+        "car": { "$ref": "#/$defs/classList" },
+        "motorbike": { "$ref": "#/$defs/classList" }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "required": [
+        "RED-LIGHT", "WRONG-WAY", "LANE", "SPEED", "PARK", "WRONG-TURN",
+        "NO-HELMET", "OVERLOAD", "PHONE", "NO-SEATBELT", "STOP-LINE", "NO-PRIORITY"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "RED-LIGHT": { "$ref": "#/$defs/codeRules" },
+        "WRONG-WAY": { "$ref": "#/$defs/codeRules" },
+        "LANE": { "$ref": "#/$defs/codeRules" },
+        "SPEED": { "$ref": "#/$defs/codeRules" },
+        "PARK": { "$ref": "#/$defs/codeRules" },
+        "WRONG-TURN": { "$ref": "#/$defs/codeRules" },
+        "NO-HELMET": { "$ref": "#/$defs/codeRules" },
+        "OVERLOAD": { "$ref": "#/$defs/codeRules" },
+        "PHONE": { "$ref": "#/$defs/codeRules" },
+        "NO-SEATBELT": { "$ref": "#/$defs/codeRules" },
+        "STOP-LINE": { "$ref": "#/$defs/codeRules" },
+        "NO-PRIORITY": { "$ref": "#/$defs/codeRules" }
+      }
+    }
+  },
+  "$defs": {
+    "classList": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "codeRules": {
+      "type": "object",
+      "required": ["car", "motorbike"],
+      "additionalProperties": false,
+      "properties": {
+        "car": { "$ref": "#/$defs/rule" },
+        "motorbike": { "$ref": "#/$defs/rule" }
+      }
+    },
+    "rule": {
+      "anyOf": [
+        { "$ref": "#/$defs/policy" },
+        { "$ref": "#/$defs/tiered" }
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "required": ["vnd_min", "vnd_max", "license_deduction_points", "source", "verified"],
+      "additionalProperties": false,
+      "properties": {
+        "vnd_min": { "type": ["number", "null"], "minimum": 0 },
+        "vnd_max": { "type": ["number", "null"], "minimum": 0 },
+        "license_deduction_points": { "type": ["integer", "null"], "minimum": 0 },
+        "source": { "type": "string", "minLength": 1 },
+        "verified": { "type": "boolean" }
+      }
+    },
+    "tiered": {
+      "type": "object",
+      "required": ["tiers"],
+      "additionalProperties": false,
+      "properties": {
+        "tiers": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/tier" }
+        }
+      }
+    },
+    "tier": {
+      "type": "object",
+      "required": [
+        "min_excess_kmh", "exclusive", "vnd_min", "vnd_max",
+        "license_deduction_points", "source", "verified"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "min_excess_kmh": { "type": ["number", "null"], "minimum": 0 },
+        "exclusive": { "type": "boolean" },
+        "vnd_min": { "type": ["number", "null"], "minimum": 0 },
+        "vnd_max": { "type": ["number", "null"], "minimum": 0 },
+        "license_deduction_points": { "type": ["integer", "null"], "minimum": 0 },
+        "source": { "type": "string", "minLength": 1 },
+        "verified": { "type": "boolean" }
+      }
+    }
+  }
+}

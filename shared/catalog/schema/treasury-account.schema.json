@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smtf.local/catalog/schema/treasury-account.schema.json",
+  "title": "Tài khoản kho bạc mẫu",
+  "type": "object",
+  "required": [
+    "beneficiaryName", "accountHolder", "bankName", "bankBin",
+    "accountNumber", "currency", "isSample", "note"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "beneficiaryName": { "type": "string", "minLength": 1 },
+    "accountHolder": { "type": "string", "minLength": 1 },
+    "bankName": { "type": "string", "minLength": 1 },
+    "bankBin": { "type": "string", "pattern": "^[0-9]{6}$" },
+    "accountNumber": { "type": "string", "pattern": "^[0-9]{6,16}$" },
+    "currency": { "type": "string", "const": "VND" },
+    "isSample": { "type": "boolean", "const": true },
+    "note": { "type": "string", "minLength": 1 }
+  }
+}

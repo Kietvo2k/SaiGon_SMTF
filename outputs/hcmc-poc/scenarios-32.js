@@ -8,6 +8,8 @@
 import { createTrafficGeometry31 } from './city-traffic-sim-31.js?v=32c';
 import { roadNameOf32 } from './heat-live-32.js?v=32a';
 import { EMERGENCY_KINDS_32 } from './emergency-32.js?v=32a';
+import { SCENARIO_LANE_BLOCK_JUNCTION_ID as BLOCK_HX_NODE_32 } from './catalog-gen.js?v=1';
+export { BLOCK_HX_NODE_32 };
 
 export const SCENARIOS_32_VERSION = 'scenarios-32a';
 export const SCENARIO_KEYS_32 = Object.freeze(['none', 'peak-hang-xanh', 'lane-block', 'flood-nhc', 'priority-run']);
@@ -23,7 +25,6 @@ export const BLOCK_MIN_DEFAULT_32 = 10;          // phút sim (mặc định)
 export const BLOCK_MIN_CHOICES_32 = Object.freeze([5, 10, 15]);
 export const BLOCK_DIST_M_32 = 120;              // m: vị trí xe hỏng trước vạch dừng HX-01
 export const BLOCK_CAR_HALF_M_32 = 2.2;          // m: nửa chiều dài xe hỏng (mép sau = tâm − nửa chiều dài)
-export const BLOCK_HX_NODE_32 = 'HX-01';
 export const BLOCK_ROAD_32 = 'Điện Biên Phủ';
 // Đa giác ngập cố định (tọa độ cảnh): 16 đỉnh xấp xỉ đường tròn bán kính 350 m quanh (1000, −2000), đoạn sâu: r = 160 m.
 export const FLOOD_CENTRE_32 = Object.freeze([1000, -2000]);

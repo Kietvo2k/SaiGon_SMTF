@@ -1,0 +1,11 @@
+{
+  "roles": [
+    { "id": "citizen", "label": "Công dân" },
+    { "id": "officer", "label": "Cán bộ xử lý" },
+    { "id": "commander", "label": "Chỉ huy trực ban" },
+    { "id": "admin", "label": "Quản trị hệ thống" },
+    { "id": "station", "label": "Trạm giám sát" },
+    { "id": "system", "label": "Hệ thống" }
+  ],
+  "fallbackLabel": "Không rõ vai trò"
+}

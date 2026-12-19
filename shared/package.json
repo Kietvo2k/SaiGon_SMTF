@@ -1,0 +1,8 @@
+{
+  "name": "@smtf/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./catalog": "./gen/catalog.ts"
+  }
+}

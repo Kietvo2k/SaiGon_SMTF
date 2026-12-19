@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smtf.local/catalog/schema/endpoints.schema.json",
+  "title": "Địa chỉ dịch vụ cục bộ",
+  "type": "object",
+  "required": ["apiBase"],
+  "additionalProperties": false,
+  "properties": {
+    "apiBase": { "type": "string", "pattern": "^https?://" }
+  }
+}

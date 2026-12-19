@@ -1,0 +1,256 @@
+{
+  "currency": "VND",
+  "unverified": {
+    "vnd_min": null,
+    "vnd_max": null,
+    "license_deduction_points": null,
+    "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+    "verified": false
+  },
+  "vehicleClassGroups": {
+    "car": ["car", "bus", "truck"],
+    "motorbike": ["motorbike"]
+  },
+  "rules": {
+    "RED-LIGHT": {
+      "car": {
+        "vnd_min": 18000000,
+        "vnd_max": 20000000,
+        "license_deduction_points": 4,
+        "source": "NĐ 168/2024 · Điều 6 · khoản 9 · điểm b",
+        "verified": true
+      },
+      "motorbike": {
+        "vnd_min": 4000000,
+        "vnd_max": 6000000,
+        "license_deduction_points": 4,
+        "source": "NĐ 168/2024 · Điều 7 · khoản 7 · điểm c",
+        "verified": true
+      }
+    },
+    "WRONG-WAY": {
+      "car": {
+        "vnd_min": 18000000,
+        "vnd_max": 20000000,
+        "license_deduction_points": 4,
+        "source": "NĐ 168/2024 · Điều 6 · khoản 9 · điểm d",
+        "verified": true
+      },
+      "motorbike": {
+        "vnd_min": 4000000,
+        "vnd_max": 6000000,
+        "license_deduction_points": 2,
+        "source": "NĐ 168/2024 · Điều 7 · khoản 7 · điểm a; khoản 13 · điểm a",
+        "verified": true
+      }
+    },
+    "LANE": {
+      "car": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      },
+      "motorbike": {
+        "vnd_min": 600000,
+        "vnd_max": 800000,
+        "license_deduction_points": 0,
+        "source": "NĐ 168/2024 · Điều 7 · khoản 3 · điểm d",
+        "verified": true
+      }
+    },
+    "SPEED": {
+      "car": {
+        "tiers": [
+          {
+            "min_excess_kmh": 35,
+            "exclusive": true,
+            "vnd_min": 12000000,
+            "vnd_max": 14000000,
+            "license_deduction_points": 6,
+            "source": "NĐ 168/2024 · Điều 6 · khoản 7 · điểm a",
+            "verified": true
+          },
+          {
+            "min_excess_kmh": 20,
+            "exclusive": true,
+            "vnd_min": 6000000,
+            "vnd_max": 8000000,
+            "license_deduction_points": 4,
+            "source": "NĐ 168/2024 · Điều 6 · khoản 6 · điểm a",
+            "verified": true
+          },
+          {
+            "min_excess_kmh": 10,
+            "exclusive": false,
+            "vnd_min": 4000000,
+            "vnd_max": 6000000,
+            "license_deduction_points": 2,
+            "source": "NĐ 168/2024 · Điều 6 · khoản 5 · điểm đ",
+            "verified": true
+          },
+          {
+            "min_excess_kmh": null,
+            "exclusive": false,
+            "vnd_min": 800000,
+            "vnd_max": 1000000,
+            "license_deduction_points": 0,
+            "source": "NĐ 168/2024 · Điều 6 · khoản 3 · điểm a",
+            "verified": true
+          }
+        ]
+      },
+      "motorbike": {
+        "tiers": [
+          {
+            "min_excess_kmh": 20,
+            "exclusive": true,
+            "vnd_min": 6000000,
+            "vnd_max": 8000000,
+            "license_deduction_points": null,
+            "source": "NĐ 168/2024 · Điều 7 · khoản 8 · điểm a",
+            "verified": false
+          },
+          {
+            "min_excess_kmh": null,
+            "exclusive": false,
+            "vnd_min": 800000,
+            "vnd_max": 1000000,
+            "license_deduction_points": null,
+            "source": "NĐ 168/2024 · Điều 7 · khoản 4 · điểm a",
+            "verified": false
+          }
+        ]
+      }
+    },
+    "PARK": {
+      "car": {
+        "vnd_min": 4000000,
+        "vnd_max": 6000000,
+        "license_deduction_points": 2,
+        "source": "NĐ 168/2024 · Điều 6 · khoản 5 · điểm k",
+        "verified": true
+      },
+      "motorbike": {
+        "vnd_min": 400000,
+        "vnd_max": 600000,
+        "license_deduction_points": null,
+        "source": "NĐ 168/2024 · Điều 7 · khoản 3 (chưa chốt điểm)",
+        "verified": false
+      }
+    },
+    "WRONG-TURN": {
+      "car": {
+        "vnd_min": 2000000,
+        "vnd_max": 3000000,
+        "license_deduction_points": 2,
+        "source": "NĐ 168/2024 · Điều 6 · khoản 4 · điểm i, điểm k",
+        "verified": true
+      },
+      "motorbike": {
+        "vnd_min": 200000,
+        "vnd_max": 400000,
+        "license_deduction_points": 0,
+        "source": "NĐ 168/2024 · Điều 7 · khoản 1 · điểm k",
+        "verified": true
+      }
+    },
+    "NO-HELMET": {
+      "car": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      },
+      "motorbike": {
+        "vnd_min": 400000,
+        "vnd_max": 600000,
+        "license_deduction_points": 0,
+        "source": "NĐ 168/2024 · Điều 7 · khoản 2 · điểm h, điểm i",
+        "verified": true
+      }
+    },
+    "OVERLOAD": {
+      "car": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      },
+      "motorbike": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      }
+    },
+    "PHONE": {
+      "car": {
+        "vnd_min": 4000000,
+        "vnd_max": 6000000,
+        "license_deduction_points": 4,
+        "source": "NĐ 168/2024 · Điều 6 · khoản 5 · điểm h; khoản 16 · điểm b",
+        "verified": true
+      },
+      "motorbike": {
+        "vnd_min": 800000,
+        "vnd_max": 1000000,
+        "license_deduction_points": 4,
+        "source": "NĐ 168/2024 · Điều 7 · khoản 4 · điểm đ; khoản 13 · điểm b",
+        "verified": true
+      }
+    },
+    "NO-SEATBELT": {
+      "car": {
+        "vnd_min": 800000,
+        "vnd_max": 1000000,
+        "license_deduction_points": 0,
+        "source": "NĐ 168/2024 · Điều 6 · khoản 3 · điểm k",
+        "verified": true
+      },
+      "motorbike": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      }
+    },
+    "STOP-LINE": {
+      "car": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      },
+      "motorbike": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      }
+    },
+    "NO-PRIORITY": {
+      "car": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      },
+      "motorbike": {
+        "vnd_min": null,
+        "vnd_max": null,
+        "license_deduction_points": null,
+        "source": "chưa đối chiếu điều, khoản, điểm (cần xác minh)",
+        "verified": false
+      }
+    }
+  }
+}
