@@ -191,6 +191,218 @@ function plateCrop32(srcCanvas, sx, sy, meta) {
   return c;
 }
 
+// ===== M2-CAPTURE: hàng đợi chụp theo nhu cầu + nén JPEG trong worker =====
+// Mỗi camera chỉ được chụp khi (a) đến lượt gửi khung lên trạm (trải đều cách nhau) hoặc
+// (b) camera đang được người xem mở (2–5 khung/giây theo preset). Mỗi khung chỉ tối đa một lần chụp.
+export const STATION_FRAME_MS_32 = 5000;
+export const VIEW_FPS_MIN_32 = 2;
+export const VIEW_FPS_MAX_32 = 5;
+export const HIDDEN_STRETCH_32 = 4;
+export const LOW_FPS_32 = 24;
+export const CAPTURE_DEBUG_KEY_32 = '__captureDebug32';
+
+// Bộ lập lịch thuần toán, chạy được trong Node với đồng hồ giả:
+//   start(at) → đặt pha trải đều (mỗi camera lệch nửa khe) cho lượt gửi trạm;
+//   setViewer(id, on, fps, at) → camera đang xem, fps kẹp trong [2, 5];
+//   next(now, frameKey, { hidden, fps }) → trả camera_id cần chụp hoặc null. Cùng frameKey chỉ trả tối đa một lần.
+export function createCaptureScheduler32({
+  cameras = [], stationPeriodMs = STATION_FRAME_MS_32, lowFps = LOW_FPS_32, hiddenStretch = HIDDEN_STRETCH_32
+} = {}) {
+  const entries = [];
+  const byId = new Map();
+  for (const c of cameras) {
+    const id = typeof c === 'string' ? c : (c && c.camera_id);
+    if (!id || byId.has(id)) continue;
+    const e = { id, index: entries.length, lastStationAt: 0, lastViewAt: -Infinity, viewFps: 0, captured: 0 };
+    entries.push(e); byId.set(id, e);
+  }
+  let basePeriod = Math.max(1, Number(stationPeriodMs) || STATION_FRAME_MS_32);
+  let started = false, stationOn = true, lastFrameKey = null, total = 0;
+  const byCamera = Object.create(null);
+  const layout = at => {
+    const n = Math.max(1, entries.length);
+    for (const e of entries) {
+      const offset = (e.index + 0.5) * basePeriod / n;   // trải đều, lệch pha với nhịp xem 0,5 s
+      e.lastStationAt = at + offset - basePeriod;        // hạn trạm đầu tiên: at + offset
+    }
+  };
+  const stretchOf = (hidden, fps) => {
+    let s = hidden ? hiddenStretch : 1;
+    if (fps != null && Number.isFinite(fps) && fps > 0 && fps < lowFps) s *= Math.min(4, lowFps / Math.max(1, fps));
+    return s;
+  };
+  return {
+    start(at = 0) {
+      if (started) return;
+      started = true; layout(at);
+    },
+    setPeriod(ms) {
+      const v = Number(ms);
+      if (Number.isFinite(v) && v > 0) basePeriod = v;
+    },
+    setStation(on, at = null) {
+      const prev = stationOn;
+      stationOn = !!on;
+      if (stationOn && !prev && at != null) layout(at);
+    },
+    setViewer(id, on, fps = VIEW_FPS_MIN_32, at = 0) {
+      const e = byId.get(id);
+      if (!e) return false;
+      if (!on) { e.viewFps = 0; e.lastViewAt = -Infinity; return true; }
+      const f = Math.min(VIEW_FPS_MAX_32, Math.max(VIEW_FPS_MIN_32, Number(fps) || VIEW_FPS_MIN_32));
+      e.viewFps = f;
+      e.lastViewAt = at - 1000 / f;   // đến hạn ngay ở khung kế tiếp
+      return true;
+    },
+    next(now, frameKey = null, { hidden = false, fps = null } = {}) {
+      if (!started) { started = true; layout(now); }
+      if (frameKey != null && frameKey === lastFrameKey) return null;
+      const stretch = stretchOf(hidden, fps);
+      const period = basePeriod * stretch;
+      let best = null, bestDue = Infinity, bestStation = false, bestView = false;
+      for (const e of entries) {
+        let dueAt = Infinity, station = false, view = false;
+        if (stationOn) {
+          const d = e.lastStationAt + period;
+          if (d <= now + 1e-6) { dueAt = d; station = true; }
+        }
+        if (!hidden && e.viewFps > 0) {
+          const d = e.lastViewAt + (1000 / e.viewFps) * stretch;
+          if (d <= now + 1e-6) { if (d < dueAt) dueAt = d; view = true; }
+        }
+        if (!station && !view) continue;
+        if (best === null || dueAt < bestDue || (dueAt === bestDue && e.index < best.index)) {
+          best = e; bestDue = dueAt; bestStation = station; bestView = view;
+        }
+      }
+      if (!best) return null;
+      if (bestStation) best.lastStationAt = now;
+      if (bestView) best.lastViewAt = now;
+      best.captured++; total++; byCamera[best.id] = (byCamera[best.id] || 0) + 1;
+      if (frameKey != null) lastFrameKey = frameKey;
+      return best.id;
+    },
+    stats() { return { captures: total, byCamera: { ...byCamera }, stationOn, started }; }
+  };
+}
+
+export async function blobToBase64_32(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  return btoa(bin);
+}
+
+export async function blobToDataUrl32(blob) {
+  const type = (blob && blob.type) || 'image/jpeg';
+  return `data:${type};base64,${await blobToBase64_32(blob)}`;
+}
+
+export function canvasToJpegBlob32(canvas, quality = 0.8) {
+  return new Promise((resolve, reject) => {
+    if (!canvas || typeof canvas.toBlob !== 'function') { reject(new Error('canvas.toBlob không khả dụng')); return; }
+    try {
+      canvas.toBlob(blob => { if (blob) resolve(blob); else reject(new Error('nén JPEG thất bại')); }, 'image/jpeg', quality);
+    } catch (e) { reject(e); }
+  });
+}
+
+function rawToCanvas32(buf, w, h, flip) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    const s = (flip ? (h - 1 - y) : y) * w * 4, dst = y * w * 4;
+    img.data.set(buf.subarray(s, s + w * 4), dst);
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+function makeObjectUrl32(blob) {
+  try {
+    return blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+      ? URL.createObjectURL(blob) : null;
+  } catch (e) { return null; }
+}
+function revokeUrl32(url) {
+  if (!url) return;
+  try {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+  } catch (e) { /* bỏ qua */ }
+}
+function revokeFrame32(frame) {
+  if (!frame) return;
+  if (frame.url) { revokeUrl32(frame.url); frame.url = null; }
+}
+
+// Bộ nén JPEG: ưu tiên Worker + OffscreenCanvas.convertToBlob; không có OffscreenCanvas thì nén trên main thread bằng canvas.toBlob.
+function createJpegEncoder32() {
+  let worker = null, workerBroken = false, seq = 0;
+  const pending = new Map();
+  const workerSupported = () => typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof ImageData !== 'undefined';
+  const failPending = err => {
+    for (const p of pending.values()) p.reject(err);
+    pending.clear();
+  };
+  const ensureWorker = () => {
+    if (worker || workerBroken || !workerSupported()) return worker;
+    try {
+      const url = new URL('./camera-encode-worker-32.js?v=32a', import.meta.url);
+      worker = new Worker(url);
+      worker.onmessage = ev => {
+        const d = ev.data || {};
+        const p = pending.get(d.id);
+        if (!p) return;
+        pending.delete(d.id);
+        if (d.ok && d.blob) p.resolve(d.blob);
+        else p.reject(new Error(d.error || 'worker nén JPEG lỗi'));
+      };
+      worker.onerror = ev => {
+        workerBroken = true;
+        try { if (worker) worker.terminate(); } catch (e) { /* bỏ qua */ }
+        worker = null;
+        failPending(new Error('worker nén JPEG lỗi' + (ev && ev.message ? ': ' + ev.message : '')));
+      };
+    } catch (e) { workerBroken = true; worker = null; }
+    return worker;
+  };
+  const encodeFallback = (buf, w, h, quality, flip) => canvasToJpegBlob32(rawToCanvas32(buf, w, h, flip), quality);
+  return {
+    encode(buf, w, h, { quality = 0.8, flip = false } = {}) {
+      const wk = ensureWorker();
+      if (wk) {
+        const p = new Promise((resolve, reject) => {
+          const id = ++seq;
+          pending.set(id, { resolve, reject });
+          try {
+            const view = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+            const copy = view.slice().buffer;   // giữ buffer gốc để còn đường lùi main-thread nếu worker lỗi
+            wk.postMessage({ id, buffer: copy, width: w, height: h, quality, flip }, [copy]);
+          } catch (e) { pending.delete(id); reject(e); }
+        });
+        return p.catch(() => encodeFallback(buf, w, h, quality, flip));
+      }
+      return encodeFallback(buf, w, h, quality, flip);
+    },
+    dispose() {
+      if (worker) { try { worker.terminate(); } catch (e) { /* bỏ qua */ } worker = null; }
+      failPending(new Error('encoder đã đóng'));
+    }
+  };
+}
+
+function defaultViewerFps32() {
+  try {
+    const q = typeof window !== 'undefined' && window.__quality;
+    const v = q && Number(q.streamFps);
+    if (Number.isFinite(v) && v >= VIEW_FPS_MIN_32 && v <= VIEW_FPS_MAX_32) return v;
+  } catch (e) { /* bỏ qua */ }
+  return VIEW_FPS_MIN_32;
+}
+
 // beforeRender(camera) (tùy chọn): gọi trước mỗi lần render góc chụp, để giao thông vẽ đúng xe trong góc đó.
 export function createCameraCapture32({ renderer, scene, THREE, cameras, beforeRender = null }) {
   if (!THREE) throw new TypeError('createCameraCapture32 cần THREE (truyền từ app, không import tĩnh)');
@@ -239,20 +451,44 @@ export function createCameraCapture32({ renderer, scene, THREE, cameras, beforeR
     return { all, saved };
   };
   const restoreAfterCapture = ({ all, saved }) => all.forEach((o, i) => { o.visible = saved[i]; });
-  // Đọc pixel của render target thành canvas (cùng quy ước lật hàng với renderTo).
-  const readCanvas = (target, w, h) => {
+
+  const encoder = createJpegEncoder32();
+  const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  const scheduler = createCaptureScheduler32({ cameras: [...rigs.keys()] });
+  const stats = { captures: 0, evidence: 0, scheduled: 0, captureErrors: 0, byCamera: Object.create(null),
+    lastCameraId: null, lastCaptureAt: 0, viewers: [], stationEnabled: false };
+  if (typeof window !== 'undefined') window[CAPTURE_DEBUG_KEY_32] = stats;
+  const viewers = new Set();
+  let stationEnabled = false;
+
+  // Đọc pixel bất đồng bộ từ render target (WebGPU readRenderTargetPixelsAsync; WebGL dùng fallback sync bọc Promise).
+  const readTargetRaw32 = (target, w, h) => {
     const flip = readbackFlip32(renderer);
     const read = renderer.readRenderTargetPixelsAsync
-      ? renderer.readRenderTargetPixelsAsync(target, 0, 0, w, h, 0, 0)
-      : Promise.resolve().then(() => { const px = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(target, 0, 0, w, h, px); return px; });
-    return read.then(buf => {
-      const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext('2d'); const img = ctx.createImageData(w, h);
-      for (let y = 0; y < h; y++) { const s = (flip ? (h - 1 - y) : y) * w * 4; img.data.set(buf.subarray(s, s + w * 4), y * w * 4); }
-      ctx.putImageData(img, 0, 0);
-      return canvas;
-    });
+      ? Promise.resolve(renderer.readRenderTargetPixelsAsync(target, 0, 0, w, h, 0, 0))
+      : Promise.resolve().then(() => {
+        const pixels = new Uint8Array(w * h * 4);
+        renderer.readRenderTargetPixels(target, 0, 0, w, h, pixels);
+        return pixels;
+      });
+    return read.then(buf => ({ buf, w, h, flip }));
   };
+  // render góc chụp rồi đọc pixel; trả {buf, w, h, flip} (chưa dựng canvas main-thread).
+  const renderRaw = rig => {
+    if (beforeRender) beforeRender(rig.camera);
+    const hidden = hideForCapture(rig);
+    renderer.setRenderTarget(rig.target);
+    renderer.render(scene, rig.camera);
+    renderer.setRenderTarget(null);
+    restoreAfterCapture(hidden);
+    return readTargetRaw32(rig.target, EVIDENCE_W, EVIDENCE_H);
+  };
+  // render + nén JPEG thành Blob (worker nếu có OffscreenCanvas, còn lại main-thread); tạo object URL cho khung.
+  const renderTo = rig => renderRaw(rig).then(raw =>
+    encoder.encode(raw.buf, raw.w, raw.h, { quality: 0.8, flip: raw.flip }).then(blob => ({
+      blob, url: makeObjectUrl32(blob), w: raw.w, h: raw.h
+    })));
+
   let closeRig = null;   // camera cận cảnh dùng chung (dựng lần đầu khi cần)
   const renderCloseUp = (rig, vehicle, focus) => {
     if (!closeRig) {
@@ -271,86 +507,149 @@ export function createCameraCapture32({ renderer, scene, THREE, cameras, beforeR
     renderer.setRenderTarget(null);
     restoreAfterCapture(hidden);
     const label = focus === 'body' ? 'CẬN CẢNH · NGƯỢC CHIỀU' : 'CẬN CẢNH · ĐẦU KHÔNG MŨ';
-    return readCanvas(closeRig.target, CLOSE_PX_32, CLOSE_PX_32).then(c => { c.label = label; return c; });
-  };
-  const renderTo = rig => {
-    if (beforeRender) beforeRender(rig.camera);
-    const hidden = hideForCapture(rig);
-    renderer.setRenderTarget(rig.target);
-    renderer.render(scene, rig.camera);
-    renderer.setRenderTarget(null);
-    restoreAfterCapture(hidden);
-    const w = EVIDENCE_W, h = EVIDENCE_H;
-    // WebGPURenderer: readRenderTargetPixelsAsync(rt, x, y, w, h, textureIndex, faceIndex) TRẢ typed array
-    // (KHÔNG nhận buffer đích — đối số thứ 5 là textureIndex). WebGL fallback nhận buffer đích như cũ.
-    const flip = readbackFlip32(renderer);
-    const read = renderer.readRenderTargetPixelsAsync
-      ? renderer.readRenderTargetPixelsAsync(rig.target, 0, 0, w, h, 0, 0)
-      : Promise.resolve().then(() => {
-        const pixels = new Uint8Array(w * h * 4);
-        renderer.readRenderTargetPixels(rig.target, 0, 0, w, h, pixels);
-        return pixels;
-      });
-    return read.then(buf => {
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      const img = ctx.createImageData(w, h);
-      // WebGPU: pixels top-first (không lật); WebGL: gốc dưới-trái (lật). Lật nhầm = ảnh lộn ngược.
-      for (let y = 0; y < h; y++) {
-        const s = (flip ? (h - 1 - y) : y) * w * 4, dst = y * w * 4;
-        img.data.set(buf.subarray(s, s + w * 4), dst);
-      }
-      ctx.putImageData(img, 0, 0);
-      return { jpeg: canvas.toDataURL('image/jpeg', 0.8), w, h, canvas };
+    return readTargetRaw32(closeRig.target, CLOSE_PX_32, CLOSE_PX_32).then(raw => {
+      const c = rawToCanvas32(raw.buf, raw.w, raw.h, raw.flip);
+      c.label = label;
+      return c;
     });
   };
+
+  const evidenceItem32 = async (kind, frameLike, w, h) => {
+    if (!frameLike) return null;
+    let blob = frameLike.blob || null;
+    let jpeg = frameLike.jpeg || null;
+    if (blob && !jpeg) jpeg = await blobToDataUrl32(blob);
+    if (!jpeg && !blob) return null;
+    const item = { kind, w, h };
+    if (blob) item.blob = blob;
+    if (jpeg) item.jpeg = jpeg;
+    return item;
+  };
+
+  // Hàng đợi chụp duy nhất (một vòng rAF/timer): mỗi khung render tối đa một lần chụp, không đặt interval riêng cho từng camera.
+  let queueRunning = false, queueRaf = null, queueTimer = null, queueFrame = 0, scheduledInFlight = false;
+  const hiddenNow = () => { try { return typeof document !== 'undefined' && document.hidden === true; } catch (e) { return false; } };
+  const fpsNow = () => {
+    try {
+      const q = typeof window !== 'undefined' && window.__quality;
+      const v = q && Number(q.fps);
+      return Number.isFinite(v) && v > 0 ? v : null;
+    } catch (e) { return null; }
+  };
+  const scheduleQueueNext = hidden => {
+    if (!queueRunning) return;
+    if (!hidden && typeof requestAnimationFrame === 'function') queueRaf = requestAnimationFrame(stepQueue);
+    else queueTimer = setTimeout(stepQueue, hidden ? 250 : 16);
+  };
+  const stepQueue = () => {
+    queueRaf = null; queueTimer = null;
+    if (!queueRunning) return;
+    const hidden = hiddenNow();
+    queueFrame++;
+    if (!scheduledInFlight) {
+      const id = scheduler.next(nowMs(), queueFrame, { hidden, fps: fpsNow() });
+      if (id && rigs.has(id)) {
+        scheduledInFlight = true;
+        stats.scheduled++;
+        captureFrame(id).catch(() => { stats.captureErrors++; }).finally(() => { scheduledInFlight = false; });
+      }
+    }
+    scheduleQueueNext(hidden);
+  };
+  const ensureQueue = () => {
+    if (queueRunning) return;
+    queueRunning = true;
+    scheduler.start(nowMs());
+    scheduleQueueNext(hiddenNow());
+  };
+  const stopQueue = () => {
+    queueRunning = false;
+    if (queueRaf != null && typeof cancelAnimationFrame === 'function') { try { cancelAnimationFrame(queueRaf); } catch (e) { /* bỏ qua */ } }
+    if (queueTimer != null) clearTimeout(queueTimer);
+    queueRaf = null; queueTimer = null;
+  };
+  const maybeStopQueue = () => { if (!stationEnabled && viewers.size === 0) stopQueue(); };
+
+  const setViewerInternal = (cameraId, on, fps) => {
+    if (!rigs.has(cameraId)) return;
+    if (on) {
+      viewers.add(cameraId);
+      const preset = defaultViewerFps32();
+      const requested = Number(fps);
+      const f = preset !== VIEW_FPS_MIN_32 ? preset
+        : Math.min(VIEW_FPS_MAX_32, Math.max(VIEW_FPS_MIN_32, Number.isFinite(requested) ? requested : preset));
+      scheduler.setViewer(cameraId, true, f, nowMs());
+      stats.viewers = [...viewers];
+      ensureQueue();
+    } else {
+      viewers.delete(cameraId);
+      scheduler.setViewer(cameraId, false);
+      stats.viewers = [...viewers];
+      maybeStopQueue();
+    }
+  };
+
+  function captureFrame(cameraId) {
+    const rig = rigs.get(cameraId);
+    if (!rig) return Promise.resolve(null);
+    stats.captures++;
+    stats.byCamera[cameraId] = (stats.byCamera[cameraId] || 0) + 1;
+    stats.lastCameraId = cameraId;
+    stats.lastCaptureAt = Date.now();
+    return renderTo(rig).then(frame => {
+      revokeFrame32(rig.buffer);
+      rig.buffer = rig.latest;   // giữ khung kế-trước làm `before` cho vi phạm
+      rig.latest = { blob: frame.blob, url: frame.url, seq: (rig.latest?.seq ?? 0) + 1, t: Date.now(), w: frame.w, h: frame.h };
+      return rig.latest;
+    });
+  }
+
   return {
     cameraIds: () => [...rigs.keys()],
     rigOf: cameraId => { const r = rigs.get(cameraId); return r ? { cam: r.cam, camera: r.camera } : null; },
-    captureFrame(cameraId) {
-      const rig = rigs.get(cameraId);
-      if (!rig) return Promise.resolve(null);
-      return renderTo(rig).then(frame => {
-        rig.buffer = rig.latest;   // giữ khung kế-trước làm `before` cho vi phạm
-        rig.latest = { jpeg: frame.jpeg, seq: (rig.latest?.seq ?? 0) + 1, t: Date.now(), w: frame.w, h: frame.h };
-        return rig.latest;
-      });
-    },
+    captureFrame,
     // meta (tùy chọn, M5b-1): { code, label, plate, plate_format, confidence, persons, timeText, phaseText, speedText,
     //   cameraText } + kích thước/hướng xe { len, wid, h, hx, hz }. Không truyền meta → ảnh không chú thích (như trước).
+    // Bằng chứng luôn chụp ngay (không xếp sau hàng đợi gửi trạm).
     captureEvidence(cameraId, vehicle, tSim, beforeFrame = null, meta = null) {
       const rig = rigs.get(cameraId);
       if (!rig) return Promise.resolve({ before: null, after: null, plate_crop: null });
+      stats.evidence++;
       const before = beforeFrame || rig.buffer;   // khung TRƯỚC vạch (vòng trạm giữ)
-      return renderTo(rig).then(after => {
+      return renderRaw(rig).then(async raw => {
+        const afterCanvas = rawToCanvas32(raw.buf, raw.w, raw.h, raw.flip);
+        const { px, py } = projectToPixel32(vehicle.x, vehicle.z, rig.cam, raw.w, raw.h);
         // Cắt ô biển: hộp 320×120 căn theo điểm CHIẾU của xe (không phải giữa khung).
-        const { px, py } = projectToPixel32(vehicle.x, vehicle.z, rig.cam, after.w, after.h);
-        const sx = Math.max(0, Math.min(after.w - PLATE_CROP_W, Math.round(px) - PLATE_CROP_W / 2));
-        const sy = Math.max(0, Math.min(after.h - PLATE_CROP_H, Math.round(py) - PLATE_CROP_H / 2));
+        const sx = Math.max(0, Math.min(raw.w - PLATE_CROP_W, Math.round(px) - PLATE_CROP_W / 2));
+        const sy = Math.max(0, Math.min(raw.h - PLATE_CROP_H, Math.round(py) - PLATE_CROP_H / 2));
         const closeFocus = meta && meta.code === 'NO-HELMET' ? 'head' : meta && meta.code === 'WRONG-WAY' ? 'body' : null;
-        const closeP = closeFocus ? renderCloseUp(rig, vehicle, closeFocus).catch(() => null) : Promise.resolve(null);
-        return closeP.then(inset => {
-        let afterJpeg = after.jpeg, plateJpeg;
+        const inset = closeFocus ? await renderCloseUp(rig, vehicle, closeFocus).catch(() => null) : null;
+        let afterCanvasOut = afterCanvas, plateCanvas;
         if (meta) {
-          const box = vehicleBoxPx32(vehicle, rig.cam, after.w, after.h);
-          afterJpeg = annotateFrame32(after.canvas, after.w, after.h, meta, box, inset).toDataURL('image/jpeg', 0.85);
-          plateJpeg = plateCrop32(after.canvas, sx, sy, meta).toDataURL('image/jpeg', 0.9);
+          const box = vehicleBoxPx32(vehicle, rig.cam, raw.w, raw.h);
+          afterCanvasOut = annotateFrame32(afterCanvas, raw.w, raw.h, meta, box, inset);
+          plateCanvas = plateCrop32(afterCanvas, sx, sy, meta);
         } else {
-          const crop = document.createElement('canvas');
-          crop.width = PLATE_CROP_W; crop.height = PLATE_CROP_H;
-          crop.getContext('2d').drawImage(after.canvas, sx, sy, PLATE_CROP_W, PLATE_CROP_H, 0, 0, PLATE_CROP_W, PLATE_CROP_H);
-          plateJpeg = crop.toDataURL('image/jpeg', 0.9);
+          plateCanvas = document.createElement('canvas');
+          plateCanvas.width = PLATE_CROP_W; plateCanvas.height = PLATE_CROP_H;
+          plateCanvas.getContext('2d').drawImage(afterCanvas, sx, sy, PLATE_CROP_W, PLATE_CROP_H, 0, 0, PLATE_CROP_W, PLATE_CROP_H);
         }
-        const b = before || after;
+        const rawAfterBlob = await canvasToJpegBlob32(afterCanvas, 0.8);
+        const afterBlob = meta ? await canvasToJpegBlob32(afterCanvasOut, 0.85) : rawAfterBlob;
+        const plateBlob = await canvasToJpegBlob32(plateCanvas, 0.9);
+        const b = before || { blob: rawAfterBlob, w: raw.w, h: raw.h };
+        const [beforeItem, afterItem, plateItem] = await Promise.all([
+          evidenceItem32('before', b, b.w || raw.w, b.h || raw.h),
+          evidenceItem32('after', { blob: afterBlob }, raw.w, raw.h),
+          evidenceItem32('plate_crop', { blob: plateBlob }, PLATE_CROP_W, PLATE_CROP_H)
+        ]);
         return {
-          before: { jpeg: b.jpeg, w: b.w || after.w, h: b.h || after.h, kind: 'before' },
-          after: { jpeg: afterJpeg, w: after.w, h: after.h, kind: 'after' },
-          plate_crop: { jpeg: plateJpeg, w: PLATE_CROP_W, h: PLATE_CROP_H, kind: 'plate_crop' },
+          before: beforeItem,
+          after: afterItem,
+          plate_crop: plateItem,
           px: Math.round(px),
           t_sim: +Number(tSim).toFixed(1)
         };
-        });
       });
     },
     // Đèn sẽ hiện trong khung chụp của camera (không render): [{ node_id, group, lit: [tên đèn sáng] }] hoặc [].
@@ -365,19 +664,42 @@ export function createCameraCapture32({ renderer, scene, THREE, cameras, beforeR
       return [{ node_id: o.userData.signalNode, group: o.userData.signalGroup, lit }];
     },
     latestFrame: cameraId => rigs.get(cameraId)?.latest ?? null,
+    // Đăng ký camera đang được người xem mở (2–5 fps). fps < 2 (dạng streamAll cũ) không tạo thêm lượt chụp.
     setStream(cameraId, on, fps) {
-      const rig = rigs.get(cameraId);
-      if (!rig) return;
-      if (on && !rig.timer) rig.timer = setInterval(() => this.captureFrame(cameraId), 1000 / Math.max(1, fps || 2));
-      else if (!on && rig.timer) { clearInterval(rig.timer); rig.timer = null; }
+      const f = Number(fps);
+      if (!(f >= VIEW_FPS_MIN_32)) return;
+      setViewerInternal(cameraId, on, f);
     },
+    // API mới cho camera đang xem (dùng khi streamAll bật): fps kẹp 2–5.
+    setViewer(cameraId, on, fps) { setViewerInternal(cameraId, on, fps); },
+    // Bật/tắt lịch gửi trạm (mỗi camera 1 khung / periodMs, trải đều, tối đa 1 lần chụp mỗi khung render).
+    setStationSchedule(on, periodMs) {
+      if (periodMs != null) scheduler.setPeriod(periodMs);
+      if (on) {
+        stationEnabled = true;
+        scheduler.start(nowMs());
+        scheduler.setStation(true, nowMs());
+        ensureQueue();
+      } else {
+        stationEnabled = false;
+        scheduler.setStation(false);
+        maybeStopQueue();
+      }
+      stats.stationEnabled = stationEnabled;
+    },
+    stats: () => ({ ...stats, byCamera: { ...stats.byCamera }, viewers: [...viewers],
+      stationEnabled, queueRunning, scheduler: scheduler.stats() }),
     dispose() {
+      stopQueue();
+      encoder.dispose();
       if (closeRig && closeRig.target) closeRig.target.dispose();
       for (const rig of rigs.values()) {
-        if (rig.timer) clearInterval(rig.timer);
-        rig.timer = null;
+        revokeFrame32(rig.latest);
+        revokeFrame32(rig.buffer);
+        rig.latest = null; rig.buffer = null;
         if (rig.target && typeof rig.target.dispose === 'function') rig.target.dispose();
       }
+      viewers.clear();
     }
   };
 }
