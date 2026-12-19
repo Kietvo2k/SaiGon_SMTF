@@ -13,6 +13,9 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+// Phiên bản catalog hiện hành; test không gán cứng để không gãy khi catalog nâng phiên bản.
+const CURRENT_VERSION = JSON.parse(readFileSync(join(ROOT, 'shared/catalog/version.json'), 'utf8')).version;
+const NEXT_VERSION = CURRENT_VERSION + 1;
 const SEED_SCRIPT = join(ROOT, 'firebase', 'seed.mjs');
 const CATALOG_DIR = join(ROOT, 'shared', 'catalog');
 const PROJECT_ID = process.env.GCLOUD_PROJECT || 'demo-smtf';
@@ -78,7 +81,7 @@ test('seed từ chối chạy khi không có emulator hoặc project không ph�
 test('seed hai lần cho kết quả giống nhau, nạp đủ catalog và dữ liệu mẫu', async () => {
   const first = parseSummary(runSeed());
   assert.equal(first.ok, true);
-  assert.equal(first.catalogVersion, 1);
+  assert.equal(first.catalogVersion, CURRENT_VERSION);
   assert.equal(first.projectId, PROJECT_ID);
 
   const firstSnap = await snapshot();
@@ -93,7 +96,7 @@ test('seed hai lần cho kết quả giống nhau, nạp đủ catalog và dữ 
   assert.equal(Object.keys(firstSnap.junctions).length, catalogJunctions.length);
   assert.equal(Object.keys(firstSnap.cameras).length, catalogCameras.length);
   assert.equal(firstSnap.junctions['HX-01'].name, catalogJunctions.find(item => item.id === 'HX-01').name);
-  assert.equal(firstSnap.meta.catalog.version, 1);
+  assert.equal(firstSnap.meta.catalog.version, CURRENT_VERSION);
 
   // Vi phạm mẫu ở nhiều trạng thái, mức phạt lấy từ catalog.
   const statuses = new Set(Object.values(firstSnap.violations).map(item => item.status));
@@ -128,18 +131,18 @@ test('đổi catalog version thì seed ghi đè dữ liệu cũ và xoá tài li
     cpSync(CATALOG_DIR, tempCatalog, { recursive: true });
     const versionFile = join(tempCatalog, 'version.json');
     const version = JSON.parse(readFileSync(versionFile, 'utf8'));
-    writeFileSync(versionFile, `${JSON.stringify({ ...version, version: 2, updatedAt: '2026-12-21' }, null, 2)}\n`, 'utf8');
+    writeFileSync(versionFile, `${JSON.stringify({ ...version, version: NEXT_VERSION, updatedAt: '2026-12-21' }, null, 2)}\n`, 'utf8');
 
     // Làm bẩn dữ liệu đã seed và thêm tài liệu thừa.
     await db.collection('violations').doc('VIO-SEED-001').update({ status: 'paid' });
     await db.collection('violations').doc('VIO-STALE').set({ id: 'VIO-STALE', status: 'needs_review' });
 
     const summary = parseSummary(runSeed({ SMTF_CATALOG_DIR: tempCatalog }));
-    assert.equal(summary.catalogVersion, 2);
-    assert.equal(summary.previousVersion, 1);
+    assert.equal(summary.catalogVersion, NEXT_VERSION);
+    assert.equal(summary.previousVersion, CURRENT_VERSION);
 
     const meta = (await db.collection('meta').doc('catalog').get()).data();
-    assert.equal(meta.version, 2);
+    assert.equal(meta.version, NEXT_VERSION);
     assert.equal(meta.updatedAt, '2026-12-21');
 
     const restored = (await db.collection('violations').doc('VIO-SEED-001').get()).data();
@@ -147,7 +150,7 @@ test('đổi catalog version thì seed ghi đè dữ liệu cũ và xoá tài li
     const stale = await db.collection('violations').doc('VIO-STALE').get();
     assert.equal(stale.exists, false);
     const junction = (await db.collection('junctions').doc('HX-01').get()).data();
-    assert.equal(junction.catalog_version, 2);
+    assert.equal(junction.catalog_version, NEXT_VERSION);
   } finally {
     rmSync(tempCatalog, { recursive: true, force: true });
   }

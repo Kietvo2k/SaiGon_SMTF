@@ -44,3 +44,9 @@ Lượt code (emulator, rules, index, seed, script) và lượt test (rules + se
 ## Trạng thái
 
 `ready`. Không push, không merge, không đổi nhánh, không đụng project Firebase thật, không chạy `firebase login`/`deploy`; mọi emulator đã tắt, service `PEMHTTPD-x64` đã bật lại và đang `RUNNING`.
+
+## Sau gộp (điều phối, 20/12/2026)
+
+- Cổng emulator Firestore đổi 8080 → **8180** trong `firebase.json`. Máy dev có service `PEMHTTPD-x64` chiếm 8080; không dừng service hệ thống nữa.
+- `firebase/test/seed.test.mjs` đọc phiên bản từ `shared/catalog/version.json` (M1-RULES nâng catalog lên v2), không gán cứng 1 và 2.
+- `npm run emu:test` trên `main` sau gộp: 14/14 pass.
