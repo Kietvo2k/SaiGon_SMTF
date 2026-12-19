@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://saigon-smtf.local/models/manifest.schema.json",
+  "title": "Manifest mô hình nhận diện",
+  "description": "Mô tả models/<tên>/manifest.json. Validator thuần TypeScript trong shared/ai/detector.ts kiểm cùng các luật này mà không cần thư viện schema.",
+  "type": "object",
+  "required": ["name", "version", "task", "input", "classes", "output", "sha256", "license", "source", "trainedBy"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "description": "Tên thư mục mô hình, trùng tên thư mục models/<tên>."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Phiên bản mô hình hoặc bản release gốc (ví dụ 0.1.1rc0)."
+    },
+    "task": {
+      "const": "detect",
+      "description": "Khe hiện chỉ nhận tác vụ phát hiện đối tượng."
+    },
+    "input": {
+      "type": "object",
+      "required": ["width", "height", "layout", "normalization", "letterbox"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "minimum": 32, "maximum": 4096 },
+        "height": { "type": "integer", "minimum": 32, "maximum": 4096 },
+        "layout": { "enum": ["NCHW", "NHWC"] },
+        "normalization": {
+          "type": "object",
+          "required": ["scale", "mean", "std"],
+          "additionalProperties": false,
+          "description": "Giá trị đưa vào mô hình = (pixel - mean[kênh]) / std[kênh] * scale; pixel gốc 0-255 theo thứ tự R, G, B.",
+          "properties": {
+            "scale": { "type": "number", "exclusiveMinimum": 0 },
+            "mean": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "std": {
+              "type": "array",
+              "items": { "type": "number", "exclusiveMinimum": 0 },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          }
+        },
+        "letterbox": {
+          "type": "object",
+          "required": ["enabled", "padValue"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "true: giữ tỉ lệ ảnh, đệm viền tới kích thước đầu vào; false: kéo giãn thẳng."
+            },
+            "padValue": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 255,
+              "description": "Giá trị pixel (0-255, trước chuẩn hoá) lấp vùng đệm."
+            },
+            "center": {
+              "type": "boolean",
+              "default": true,
+              "description": "true (mặc định): căn giữa ảnh sau khi co; false: dán góc trên-trái."
+            }
+          }
+        }
+      }
+    },
+    "classes": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Mảng ánh xạ chỉ số lớp đầu ra của mô hình sang mã loại xe trong shared/catalog. catalog = null nghĩa là lớp bị bỏ qua khi lọc nhãn xe.",
+      "items": {
+        "type": "object",
+        "required": ["index", "name", "catalog"],
+        "additionalProperties": false,
+        "properties": {
+          "index": { "type": "integer", "minimum": 0 },
+          "name": { "type": "string", "minLength": 1 },
+          "catalog": {
+            "type": ["string", "null"],
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": ["format"],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": ["yolox", "yolov8", "yolo11"],
+          "description": "yolox: [1, N, 5+nc] có objectness, toạ độ lưới cộng offset; yolov8/yolo11: [1, 4+nc, N] hoặc [1, N, 4+nc] không objectness."
+        },
+        "strides": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "minItems": 1,
+          "description": "Chỉ dùng cho yolox; mặc định [8, 16, 32]."
+        },
+        "inputName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Tên tensor đầu vào của đồ thị ONNX; bỏ trống thì lấy inputNames[0]."
+        },
+        "outputName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Tên tensor đầu ra của đồ thị ONNX; bỏ trống thì lấy outputNames[0]."
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 (chữ thường) của tệp model.onnx."
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Giấy phép của trọng số, ví dụ Apache-2.0 hoặc AGPL-3.0 (mô hình Ultralytics phải ghi rõ)."
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "description": "URL hoặc nguồn gốc chính thức của tệp model.onnx."
+    },
+    "trainedBy": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Tổ chức/cá nhân và bộ dữ liệu đã huấn luyện mô hình."
+    }
+  }
+}

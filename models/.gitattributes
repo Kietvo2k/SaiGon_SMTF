@@ -1,0 +1,4 @@
+# Trọng số mô hình ONNX lưu bằng Git LFS (PLAN-2026-12 §8, M4-MODEL-SLOT).
+# Tệp này áp cho mọi tệp .onnx dưới models/ (models/<tên>/model.onnx).
+# Người dùng phải cài `git lfs install` trước khi thêm model.onnx; xem models/README.md.
+**/*.onnx filter=lfs diff=lfs merge=lfs -text

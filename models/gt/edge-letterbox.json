@@ -1,0 +1,25 @@
+{
+  "image": "edge-letterbox.png",
+  "width": 300,
+  "height": 160,
+  "boxes": [
+    {
+      "label": "car",
+      "box": [
+        0.7867,
+        0.275,
+        1,
+        0.7625
+      ]
+    },
+    {
+      "label": "motorbike",
+      "box": [
+        0,
+        0.4,
+        0.1267,
+        0.825
+      ]
+    }
+  ]
+}
