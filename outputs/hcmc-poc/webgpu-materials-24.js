@@ -1205,15 +1205,42 @@ let lastTime=performance.now(),frameCount=0,fpsTime=lastTime,lastLabel=0;
 // Logic thuần ở smartMod.smartFpsCap32 (Node-testable); vòng vẽ đọc idleMs/savePower qua đối tượng này.
 const smartFrame=(()=>{let lastInteraction=performance.now(),savePower=false,lastDraw=null;const mark=()=>{lastInteraction=performance.now();};if(isSmart32&&typeof window!=='undefined'&&window.addEventListener){window.addEventListener('pointerdown',mark,{passive:true});window.addEventListener('pointermove',mark,{passive:true});window.addEventListener('keydown',mark,{passive:true});window.addEventListener('wheel',mark,{passive:true});}return{lastInteraction:()=>lastInteraction,setSave:v=>{savePower=!!v;},isSave:()=>savePower,lastDraw:()=>lastDraw,setLastDraw:t=>{lastDraw=t;}};})();
 const overlaps=(a,b,padding=6)=>a.left-padding<b.right&&a.right+padding>b.left&&a.top-padding<b.bottom&&a.bottom+padding>b.top;
+// M2-LOOP: cache vùng che UI + kích thước nhãn; chỉ đo lại khi nội dung nhãn / UI đổi; không đọc layout trong lúc ghi DOM.
+const LABEL_OBSTACLE_SELECTOR='.topbar,.nav-dock,.controls,.flood-lab,.selection,.hud,.ioc-alert-bar,.density-suggest';
+let labelObstacles=[],labelObstaclesDirty=true,labelObstacleObserver=null;
+const markLabelObstaclesDirty=()=>{labelObstaclesDirty=true;};
+function refreshLabelObstacles(){
+  const next=[];
+  const elements=[...document.querySelectorAll(LABEL_OBSTACLE_SELECTOR)];
+  for(const element of elements){
+    if(element.hidden)continue;
+    const style=getComputedStyle(element);
+    if(style.display==='none'||style.visibility==='hidden'||Number(style.opacity)<=0.05)continue;
+    const rect=element.getBoundingClientRect();
+    if(rect.width>0&&rect.height>0)next.push({left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom});
+  }
+  labelObstacles=next;labelObstaclesDirty=false;
+  if(!labelObstacleObserver&&typeof MutationObserver==='function'&&elements.length){
+    labelObstacleObserver=new MutationObserver(markLabelObstaclesDirty);
+    for(const element of elements)labelObstacleObserver.observe(element,{attributes:true,attributeFilter:['hidden','class','style']});
+  }
+}
+window.addEventListener('resize',markLabelObstaclesDirty);
+window.addEventListener('pointerup',markLabelObstaclesDirty,{passive:true});
+window.addEventListener('keyup',markLabelObstaclesDirty,{passive:true});
 // Nhãn địa danh ngoài khu ẩn (trừ nhãn gắn với vùng signature và nhãn cảnh báo ngập có cờ active).
 function labelInRegion(label){
   if(activeRegion===REGION_ALL_ID||label.active!==undefined)return true;
   const {x,z}=label.pos;return regionContains(activeRegion,x,z)||signatureGate.protects(x,z,'detail');
 }
 function updateLabels(){
-  const occupied=[...document.querySelectorAll('.topbar,.nav-dock,.controls,.flood-lab,.selection,.hud,.ioc-alert-bar,.density-suggest')]
-    .filter(element=>{const style=getComputedStyle(element),rect=element.getBoundingClientRect();return !element.hidden&&style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity)>0.05&&rect.width>0&&rect.height>0;})
-    .map(element=>element.getBoundingClientRect());
+  if(labelObstaclesDirty)refreshLabelObstacles();
+  // Đọc trước: kích thước nhãn chỉ đo lại khi nội dung đổi (lần đầu đo một lần).
+  for(const label of labels){
+    const text=label.el.textContent;
+    if(label._text!==text||label._w===undefined){label._text=text;label._w=label.el.offsetWidth;label._h=label.el.offsetHeight;}
+  }
+  const occupied=labelObstacles.slice();
   const candidates=[];
   for(const label of labels){
     const projected=label.pos.clone().project(camera);let x=(projected.x*.5+.5)*innerWidth,y=(-projected.y*.5+.5)*innerHeight;
@@ -1221,29 +1248,38 @@ function updateLabels(){
     // M2a: nhãn khu khóa luôn hiện từ toàn cảnh — nếu tâm khu ra ngoài khung (khu nam ở xa phía nam) thì dán vào mép khung.
     if(label.pinned&&!inFrame&&projected.z<1){x=Math.min(innerWidth-30,Math.max(30,x));y=Math.min(innerHeight-48,Math.max(60,y));}
     const visible=(label.active!==false)&&(inFrame||label.pinned)&&projected.z<1&&labelInRegion(label);
-    label.el.style.display='none';
     if(visible)candidates.push({label,x,y,priority:label.active===true?0:1});
   }
   candidates.sort((a,b)=>a.priority-b.priority);
+  const shown=[];
   for(const candidate of candidates){
     const {label,x,y}=candidate;
-    label.el.style.left=`${Math.round(x)}px`;label.el.style.top=`${Math.round(y)}px`;label.el.style.display='block';
-    const rect=label.el.getBoundingClientRect();
-    if(occupied.some(item=>overlaps(rect,item,7)))label.el.style.display='none';
-    else occupied.push(rect);
+    const w=label._w||0,h=label._h||0;
+    const rect={left:x-w/2,right:x+w/2,top:y-h/2,bottom:y+h/2};
+    if(occupied.some(item=>overlaps(rect,item,7)))continue;
+    occupied.push(rect);
+    shown.push({label,x,y});
+  }
+  const shownLabels=new Set(shown.map(item=>item.label));
+  // Ghi DOM theo lô sau toàn bộ phép đọc: ẩn bằng visibility/opacity, định vị bằng translate3d (không đổi display).
+  for(const label of labels){
+    if(shownLabels.has(label))continue;
+    if(label._vis!==false){label.el.style.visibility='hidden';label.el.style.opacity='0';label._vis=false;}
+  }
+  for(const {label,x,y} of shown){
+    const el=label.el;
+    if(!label._positioned){el.style.left='0px';el.style.top='0px';label._positioned=true;}
+    const transform=`translate3d(${Math.round(x)}px,${Math.round(y)}px,0) translate(-50%,-50%)`;
+    if(label._transform!==transform){el.style.transform=transform;label._transform=transform;}
+    if(label._vis!==true){el.style.visibility='visible';el.style.opacity='1';label._vis=true;}
   }
 }
-function render(now){
-  let dt=Math.min(.05,(now-lastTime)/1000);lastTime=now;
-  // PERF-2 (chỉ app=smart): trần FPS. Khung chưa tới hạn thì return sớm, KHÔNG vẽ — nhưng phải dồn thời gian:
-  // smartLastDraw giữ mốc lần vẽ THẬT gần nhất, nên khung sau gộp hết thời gian đã trôi (không mất nhịp).
-  // dt dùng cho phần còn lại của render() lấy từ smartLastDraw thật, kẹp 0,25 s (giữ kẹp của city-traffic-31.js).
-  if(isSmart32&&smartMod){
-    const cap=smartMod.smartFpsCap32({savePower:smartFrame.isSave(),idleMs:performance.now()-smartFrame.lastInteraction()});
-    if(smartFrame.lastDraw()!==null&&now-smartFrame.lastDraw()<cap.waitMs-1)return;   // bỏ khung, không cập nhật smartLastDraw
-    const sdt=smartMod.smartFrameDt32(now,smartFrame.lastDraw());
-    smartFrame.setLastDraw(now);lastTime=now;dt=sdt.dt;
-  }
+function render(now,frameInfo){
+  // M2-LOOP: trần FPS (app=smart) do scheduler khung quyết định trước khi gọi render; dt vẽ lấy từ scheduler
+  // (kẹp 0,25 s theo city-traffic-31.js). Chế độ cổ điển 31A giữ nguyên công thức dt kẹp 0,05 s.
+  let dt;
+  if(isSmart32&&smartMod&&frameInfo&&Number.isFinite(frameInfo.drawDt)){dt=frameInfo.drawDt;lastTime=now;}
+  else{dt=Math.min(.05,(now-lastTime)/1000);lastTime=now;}
   if(desired){
     smoothDampVector(target,transitionVelocity,desired.target,.68,dt);
     cameraDistance=smoothDampScalar(transitionState,'distance',desired.distance,.72,dt);
@@ -1283,9 +1319,17 @@ function render(now){
   }
 }
 
-window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();adaptiveQuality.resize();});
+window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();adaptiveQuality.resize();markLabelObstaclesDirty();});
 setProgress(94,'Đang nạp pipeline GPU lần đầu…');
-renderer.setAnimationLoop(render);
+// M2-LOOP: một scheduler duy nhất chạy trong renderer.setAnimationLoop; render là tác vụ draw chịu trần FPS.
+const {getSharedFrameScheduler32}=await import('./frame-scheduler-32.js?v=32a');
+const frameScheduler=getSharedFrameScheduler32();
+frameScheduler.configure({
+  drawDtClampS:.25,
+  getCap:()=>(isSmart32&&smartMod)?smartMod.smartFpsCap32({savePower:smartFrame.isSave(),idleMs:performance.now()-smartFrame.lastInteraction()}):null
+});
+frameScheduler.add('every-frame',render,{draw:true});
+renderer.setAnimationLoop(frameScheduler.frame);
 // PERF-2: khi app=smart, gắn xử lý tab ẩn (sim vẫn chạy) và công tắc "Tiết kiệm tài nguyên".
 if(isSmart32&&smartApp&&smartMod){try{const hiddenTab=smartMod.installHiddenTab32(smartApp,{traffic});window.__perf2_hiddenTab=hiddenTab;}catch(e){console.warn('PERF-2 hidden:',e);}try{const saver=smartMod.installResourceSaver32(smartApp,{root:document,onApply:on=>{smartFrame.setSave(on);if(on){smartMod.applyResourceSaver32({renderer,modeController,setSave:smartFrame.setSave,innerWidth,innerHeight});}else{smartMod.clearResourceSaver32({renderer,modeController,setSave:smartFrame.setSave,pixelRatio:Math.min(devicePixelRatio,visualQuality.maxPixelRatio),innerWidth,innerHeight});}}});window.__perf2_saver=saver;
 try{const monitor=smartMod.installResourceMonitor32(smartApp,{root:document,saver,capFpsOf:()=>smartMod.smartFpsCap32({savePower:smartFrame.isSave(),idleMs:performance.now()-smartFrame.lastInteraction()}).fps});window.__perf2_monitor=monitor;}catch(e){console.warn('PERF-2 monitor:',e);}}catch(e){console.warn('PERF-2 saver:',e);}}

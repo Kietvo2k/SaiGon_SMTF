@@ -322,10 +322,7 @@ export function installHeat32(app, { THREE, routing = null, nodeMap = [], root =
   const host = root && (root.querySelector ? root.querySelector('#smartHud32') : null);
   const panel = host ? mountHeatPanel32(host, { onToggle: on => { scene.setHeatVisible(on); } }) : null;
   let shown = '';
-  // PERF-2: khi tab ẩn, chậm nhịp heat (250 ms → 1 s) để bớt CPU; khi hiện lại quay về nhịp cũ.
-  // Dùng chuỗi setTimeout tự lập lại (thay vì setInterval cố định) để nhịp đổi theo trạng thái tab.
-  const heatInterval = () => (tabHidden32.hidden ? SMART_SLOW_TICK_MS_32 : HEAT_TICK_MS_32);
-  let timer = 0;
+  // M2-LOOP: heat chạy trên scheduler khung chung ở tầng hz:4 (250 ms); scheduler tự giãn nhịp khi tab ẩn.
   const heatTick = () => {
     live.tick();
     scene.update(sim.counters.t, live);
@@ -334,12 +331,12 @@ export function installHeat32(app, { THREE, routing = null, nodeMap = [], root =
       const key = alerts.map(a => `${a.edge}:${a.horizonMin}`).join(',');
       if (key !== shown) { shown = key; panel.setAlerts(alerts); }
     }
-    timer = typeof setTimeout === 'function' ? setTimeout(heatTick, heatInterval()) : 0;
   };
-  if (typeof setTimeout === 'function') timer = setTimeout(heatTick, heatInterval());
+  const scheduler = globalThis.__smtfFrameScheduler32;
+  const stopHeat = scheduler && typeof scheduler.add === 'function' ? scheduler.add('hz:4', heatTick) : null;
   const mod = {
     live, scene, boards, panel,
-    dispose() { if (timer) clearTimeout(timer); scene.dispose(); if (panel) panel.dispose(); }
+    dispose() { if (typeof stopHeat === 'function') stopHeat(); scene.dispose(); if (panel) panel.dispose(); }
   };
   return app.registerSmartModule32('heat', mod);
 }
@@ -544,12 +541,13 @@ export function installResourceMonitor32(app, { root = (typeof document !== 'und
     try { observer = new PerformanceObserver(list => { longTasks += list.getEntries().length; }); observer.observe({ entryTypes: ['longtask'] }); } catch { observer = null; }
   }
   // Thời gian khung trung bình (đại lượng thay cho GPU vì JS không đọc được mức dùng GPU).
+  // M2-LOOP: đo trên scheduler khung chung (tầng every-frame), không mở rAF riêng.
   const onFrame = now => {
     if (lastFrame !== null) { frames++; frameMs += now - lastFrame; }
     lastFrame = now;
-    rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(onFrame) : 0;
   };
-  let rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(onFrame) : 0;
+  const scheduler = globalThis.__smtfFrameScheduler32;
+  let stopFrame = scheduler && typeof scheduler.add === 'function' ? scheduler.add('every-frame', onFrame) : null;
   const timer = typeof setInterval === 'function' ? setInterval(() => {
     const sample = resourceSample32({
       heapUsed: typeof performance !== 'undefined' && performance.memory ? performance.memory.usedJSHeapSize : 0,
@@ -567,7 +565,7 @@ export function installResourceMonitor32(app, { root = (typeof document !== 'und
     watch, mode: () => watch.mode(), limits: RESOURCE_LIMITS_32,
     dispose() {
       if (timer) clearInterval(timer);
-      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+      if (typeof stopFrame === 'function') stopFrame();
       if (observer) observer.disconnect();
       if (banner && banner.remove) banner.remove();
     }

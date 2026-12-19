@@ -1,3 +1,4 @@
+import { getSharedFrameScheduler32 } from './frame-scheduler-32.js?v=32a';
 const $=selector=>document.querySelector(selector);
 const panel=$('#floodLab');
 const launches=[...document.querySelectorAll('[data-open-flood]')];
@@ -43,7 +44,7 @@ const statusText={
 const statusClass=status=>status==='runnable'?'ready':status.includes('screening')?'screening':'blocked';
 
 let catalog=null,registry=null;
-let rainMm=0,tideM=1.4,rainPlaying=false,lastRainFrame=performance.now(),lastRainSync=0,redOverviewTriggered=false;
+let rainMm=0,tideM=1.4,rainPlaying=false,lastRainFrame=performance.now(),lastRainSync=0,redOverviewTriggered=false,rainCanvasDrawn=false;
 const drops=Array.from({length:1800},(_,index)=>({
   x:(index*73%1799)/1799,
   y:(index*151%1789)/1789,
@@ -118,9 +119,15 @@ function renderRain(now){
     rainMm=Math.min(200,rainMm+dt*8);
     if(now-lastRainSync>80){lastRainSync=now;updateRain(rainMm);}
   }
+  // M2-LOOP: không mưa thì không xoá/vẽ canvas mưa (chỉ xoá đúng một lần nếu trước đó đã vẽ).
+  if(!rainPlaying&&rainMm<=0){
+    if(rainCanvasDrawn){rainContext.clearRect(0,0,innerWidth,innerHeight);rainCanvasDrawn=false;}
+    return;
+  }
   rainContext.clearRect(0,0,innerWidth,innerHeight);
   const ratio=rainMm/200;
   if(ratio>0){
+    rainCanvasDrawn=true;
     rainContext.fillStyle=`rgba(206,220,222,${.035+ratio*.34})`;
     rainContext.fillRect(0,0,innerWidth,innerHeight);
     if(rainPlaying){
@@ -137,9 +144,9 @@ function renderRain(now){
       for(let band=0;band<3;band++){const y=(now*.045+band*innerHeight*.38)%(innerHeight+240)-120;rainContext.beginPath();rainContext.moveTo(-80,y);rainContext.bezierCurveTo(innerWidth*.3,y-35-gust*40,innerWidth*.7,y+28+gust*45,innerWidth+100,y-18);rainContext.stroke();}
     }
   }
-  requestAnimationFrame(renderRain);
 }
-requestAnimationFrame(renderRain);
+// M2-LOOP: mưa chạy trên scheduler khung chung (tầng every-frame), không mở rAF riêng.
+getSharedFrameScheduler32().add('every-frame',renderRain);
 
 function sourceUrl(scenario){
   for(const id of scenario.sourceIds||[]){

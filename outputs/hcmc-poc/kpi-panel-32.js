@@ -2,6 +2,7 @@
 // gửi metrics (kèm signal_states) mỗi 5 s, nhận cmd.signal-mode / cmd.signal-override qua transport.
 // Nhãn tiếng Việt; không chữ cấm. Chỉ chạy trong trình duyệt (cần document).
 import { STATION_ID_32, METRICS_S, buildSignalStates32 } from './station-client-32.js?v=32a';
+import { getSharedFrameScheduler32 } from './frame-scheduler-32.js?v=32a';
 
 export const KPI_PANEL_32_VERSION = 'kpi-panel-32a';
 const HUD_CSS_32 = `
@@ -29,7 +30,7 @@ export function installHud32(app, { transport = null } = {}) {
   const sim = app.traffic && app.traffic.sim;
   const net = app.traffic && app.traffic.net;
   const simT = () => (sim ? sim.counters.t : 0);
-  let alive = true, fps = 0, frames = 0, rafId = 0, tickTimer = 0, metricsTimer = 0;
+  let alive = true, fps = 0, frames = 0, tickTimer = 0, metricsTimer = 0;
 
   if (!document.getElementById('smartHudCss32')) {
     const style = document.createElement('style');
@@ -124,17 +125,14 @@ export function installHud32(app, { transport = null } = {}) {
     });
   }
 
-  const rafLoop = () => {
-    frames++;
-    if (alive && typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(rafLoop);
-  };
-  if (typeof requestAnimationFrame === 'function') rafLoop();
+  // M2-LOOP: đếm khung trên scheduler chung (tầng every-frame), không mở rAF riêng.
+  const stopFrameCount = getSharedFrameScheduler32().add('every-frame', () => { frames++; });
 
   panel.fps = () => fps;
   panel.dispose = () => {
     alive = false;
     clearTimeout(tickTimer); clearTimeout(metricsTimer);
-    if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+    stopFrameCount();
     panel.remove();
   };
   tick();
