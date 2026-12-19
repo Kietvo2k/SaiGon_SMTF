@@ -34,4 +34,17 @@ Brief đọc từ `tasks/M0-AGENTS/brief.json` (`role: code`, `specVersion: plan
 
 ## Trạng thái
 
-`ready` cho phần 1–4. Phần 5 (`scripts/agent/check-docs.mjs`, `check-docs.test.mjs`, bổ sung `preflight.test.mjs`, chạy `npm run check` từ đầu tới cuối) chờ lượt test.
+`ready` cho phần 1–4. Lượt test (phần 5) đã làm: `check-docs.mjs` và `check-docs.test.mjs` mới, `preflight.test.mjs` thêm 3 ca, `npm run check:docs` xanh. Chưa chạy `npm run check` đầy đủ (máy đang tải nặng; theo yêu cầu lượt test chỉ chạy `node --test`).
+
+## Lượt test (phần 5)
+
+Tệp đã thêm hoặc đổi:
+- `scripts/agent/check-docs.mjs`: không dependency. Quét `.md` trong repo, bỏ `node_modules`, `.git`, `work`, `research`, `var`, `Proj_SmartTraffic`, `.venv*`, và `data`/`vendor` dưới `outputs/`. Kiểm link Markdown tương đối (bỏ URL, mailto, neo `#`, khối mã và mã nội dòng); CLAUDE.md có `@AGENTS.md`, GEMINI.md trỏ `AGENTS.md`; opencode.json không tham chiếu tệp thiếu. Có lỗi thì in `tệp:dòng` và thoát 1.
+- `scripts/agent/check-docs.test.mjs` (mới, 5 ca): repo đạt; bắt link gãy kèm đúng tệp và dòng; bắt link ra ngoài repo; CLAUDE.md/GEMINI.md; opencode.json thiếu tệp hoặc JSON hỏng. Dùng thư mục tạm.
+- `scripts/agent/preflight.test.mjs`: thêm 3 ca: đọc brief từ `tasks/` và ưu tiên nó hơn `work/`; rơi về `work/smtf-agent/briefs/`; từ chối `specVersion` lạ.
+- Không sửa tài liệu nào: `npm run check:docs` không báo link gãy trong tài liệu hiện hành.
+
+Kết quả:
+- `npm run check:docs`: `check-docs: 39 tệp .md, 93 link tương đối, 0 lỗi.`
+- `node --test scripts/agent/*.test.mjs`: tests 12, pass 12, fail 0, cancelled 0, skipped 0.
+- `npm run check` đầy đủ: chưa chạy, theo yêu cầu lượt test.

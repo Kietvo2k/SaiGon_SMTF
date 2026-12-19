@@ -118,3 +118,32 @@ test('resume giữ SHA bắt đầu và cảnh báo lại ở mỗi hook', t => 
     assert.match(output.additionalContext, /HANDOFF\.md/);
   }
 });
+
+test('đọc brief từ tasks/<ID>/brief.json trước, và ưu tiên nó hơn bản cũ trong work/', t => {
+  const { cwd, put, brief, run } = setup(t);
+  put('tasks/UI-01/brief.json', JSON.stringify(brief));
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Brief: tasks\/UI-01\/brief\.json/);
+  assert.ok(readFileSync(join(cwd, 'tasks/UI-01/brief.json'), 'utf8').includes('"specVersion"'));
+});
+
+test('rơi về work/smtf-agent/briefs/<ID>.json khi không có brief trong tasks/', t => {
+  const { run } = setup(t);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Brief: work\/smtf-agent\/briefs\/UI-01\.json/);
+});
+
+test('từ chối specVersion lạ, chỉ nhận public-demo-v1 hoặc plan-2026-12', t => {
+  const { brief, putBrief, run } = setup(t);
+  const valid = brief.specVersion;
+  brief.specVersion = 'public-demo-v2';
+  putBrief();
+  let result = run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Brief thiếu phiên bản, yêu cầu, vòng sửa hoặc phạm vi/);
+  brief.specVersion = valid;
+  putBrief();
+  assert.equal(run().status, 0);
+});
