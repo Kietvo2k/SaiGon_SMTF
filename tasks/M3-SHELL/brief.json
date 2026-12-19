@@ -1,0 +1,14 @@
+{
+  "task": "M3-SHELL",
+  "role": "code",
+  "branch": "plan12/m3-shell",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-shell",
+  "baseSha": "23535d97abdbb5e1f4e9b730cb0fc6c7497b064d",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M3-SHELL"],
+  "writablePaths": ["outputs/smart-traffic/web/", "tasks/M3-SHELL/"],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Link cũ /index-citizen.html và /index-officer.html chuyển hướng đúng sang /citizen và /officer; /3d từ chối URL ngoài base 3D và tự ghép tham số app=smart&region=bac",
+  "firstCheck": "npm run check"
+}
