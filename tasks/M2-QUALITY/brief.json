@@ -1,0 +1,22 @@
+{
+  "task": "M2-QUALITY",
+  "role": "code",
+  "branch": "plan12/m2-quality",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m2-quality",
+  "baseSha": "85f7db3ec3e856e392405dd4bf2fba16ee30c688",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M2-QUALITY"],
+  "writablePaths": [
+    "tasks/M2-QUALITY/",
+    "outputs/hcmc-poc/quality-preset-32.js",
+    "outputs/hcmc-poc/city-visual-runtime-30.js",
+    "outputs/hcmc-poc/webgpu-materials-24.js",
+    "outputs/hcmc-poc/city-traffic-31.js",
+    "outputs/hcmc-poc/city-density-31.js",
+    "outputs/hcmc-poc/test/quality-preset-32.test.mjs"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "auto trên GPU rời chờ đo FPS 5 giây: FPS < 26 mới hạ Lite một lần; iGPU/phần mềm xuống Lite ngay; legacy performance/balanced/presentation giữ hồ sơ cũ, sim và hash 31A c05ce91e không đổi theo preset.",
+  "firstCheck": "node --test outputs/hcmc-poc/test/quality-preset-32.test.mjs"
+}

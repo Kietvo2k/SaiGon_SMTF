@@ -8,6 +8,7 @@ import { buildZones32 } from './violation-zones-32.js?v=32a';
 import { createWrongWayAgents32 } from './wrong-way-32.js?v=32a';
 import { violatorOf32 } from './violation-rules-32.js?v=32a';
 import { BOX_HEIGHTS_32, scaleVehicleBox32, isMainVehicleCamera32 } from './vehicle-bounds-32.js?v=32c';
+import { activeQualityPreset32, createNearestVehicles32 } from './quality-preset-32.js?v=32a';
 
 // ---------------------------------------------------------------- hình xe: khối đa diện có vát + bánh lăng trụ, màu đỉnh + mặt nạ sơn + phát sáng
 // Mỗi khối là tập mặt lồi; pháp tuyến hướng ra ngoài theo tâm khối nên không phụ thuộc thứ tự đỉnh. Bỏ mặt đáy và mặt khuất.
@@ -296,6 +297,8 @@ export function createTraffic31({ scene, graph, roads, widthOf, drawn, roadNetwo
   const edgeStamp = new Int32Array(net.NE).fill(-1), edgeVis = new Uint8Array(net.NE), edgeNear = new Float32Array(net.NE);
   // LOD theo kích thước trên màn hình: xe dài < MIN_PX điểm ảnh (ở điểm gần nhất của cạnh) không vẽ — vô hình, chỉ gây nhấp nháy.
   const MIN_PX = .6, kindLen = TRAFFIC_KINDS.map(k => k.length);
+  // M2-QUALITY: Lite chỉ vẽ tối đa preset.maxVehicles xe gần camera nhất (khoảng 600); High không giới hạn.
+  let nearestVehicles = null, nearestLimit = -1;
   let pxPerM = 0;
   let frame = 0, acc = 0, lastNow = null, drawRadius = 4500;
   // M4b2: tốc độ chạy (×1/×5/×10: nhân dt, vẫn bị giới hạn MAX_STEPS_PER_FRAME mỗi khung) và tua nhanh theo ngân sách ms/khung.
@@ -339,10 +342,14 @@ export function createTraffic31({ scene, graph, roads, widthOf, drawn, roadNetwo
     const mainCam = isMainVehicleCamera32(cam, camera);
     if(boundsMesh && mainCam) boundsMesh.visible=boundsOn;
     pxPerM = (globalThis.innerHeight || 900) / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov || 45) / 2));
-    for (let i = 0; i < N; i++) {
-      if (!D1.active[i] || i === sim.emergencyPolicy?.currentSlot()) continue;
-      const e = lanes.edge[D1.lane[i]], k = sim.kind[i];
-      if (!edgeVisible(e) || kindLen[k] * pxPerM < MIN_PX * edgeNear[e]) continue;
+    // M2-QUALITY: Lite có trần xe vẽ (600 xe gần camera nhất). Chỉ lọc lúc vẽ; sim, luật đèn, vi phạm không đổi.
+    const vehicleLimit = activeQualityPreset32()?.maxVehicles;
+    const limited = Number.isFinite(vehicleLimit) && vehicleLimit > 0;
+    if (limited && (!nearestVehicles || nearestLimit !== vehicleLimit)) {
+      nearestVehicles = createNearestVehicles32(vehicleLimit);
+      nearestLimit = vehicleLimit;
+    }
+    const place = (i, k) => {
       const c = drawnCount[k]++;
       interpPose(i, alpha, P); writeMatrix(arrays[k], c * 16, P);
       if(boundsOn && mainCam && boxCount<BOUNDS_CAP) {
@@ -354,6 +361,29 @@ export function createTraffic31({ scene, graph, roads, widthOf, drawn, roadNetwo
         const tr = traitOf(i);
         if (tr !== 1) { const h = auxCount.helmet++; writeMatrix(aux.helmet.instanceMatrix.array, h * 16, P); setRgb(aux.helmet, h, helmetColor, i); }
         if (tr === 2) for (const dx of PAX_OFFS_32) { const h = auxCount.pax++; writeMatrix(aux.pax.instanceMatrix.array, h * 16, offsetPose(P, dx, PX)); setRgb(aux.pax, h, helmetColor, i); }
+      }
+    };
+    if (limited) {
+      nearestVehicles.reset();
+      for (let i = 0; i < N; i++) {
+        if (!D1.active[i] || i === sim.emergencyPolicy?.currentSlot()) continue;
+        const e = lanes.edge[D1.lane[i]], k = sim.kind[i];
+        if (!edgeVisible(e) || kindLen[k] * pxPerM < MIN_PX * edgeNear[e]) continue;
+        // edgeNear[e] là cận dưới khoảng cách camera→mọi xe trên cạnh e (cầu bao có đệm 16 m):
+        // bỏ qua xe chắc chắn xa hơn xe xấu nhất đang giữ mà không cần tính pose.
+        if (nearestVehicles.full && edgeNear[e] * edgeNear[e] > nearestVehicles.worstDistance) continue;
+        interpPose(i, alpha, P);
+        const dx = P.x - camPos.x, dy = P.y - camPos.y, dz = P.z - camPos.z;
+        nearestVehicles.consider(i, dx * dx + dy * dy + dz * dz);
+      }
+      const nearest = nearestVehicles.orderedIndices();
+      for (let q = 0; q < nearest.length; q++) { const i = nearest[q]; place(i, sim.kind[i]); }
+    } else {
+      for (let i = 0; i < N; i++) {
+        if (!D1.active[i] || i === sim.emergencyPolicy?.currentSlot()) continue;
+        const e = lanes.edge[D1.lane[i]], k = sim.kind[i];
+        if (!edgeVisible(e) || kindLen[k] * pxPerM < MIN_PX * edgeNear[e]) continue;
+        place(i, k);
       }
     }
     if (ghosts) for (const g of ghosts.activeAt(sim.counters.t)) {

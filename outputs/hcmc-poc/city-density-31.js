@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { loadSignatureRegistry } from './signature-registry-31.js?v=31a';
 import { REGION_ALL_ID, REGION_STORAGE_KEY, REGION_URL_PARAM, REGIONS_31, normalizeRegionId, regionById, regionTrafficPayload } from './city-region-31.js?v=31a';
+import { activeQualityPreset32 } from './quality-preset-32.js?v=32a';
 
 /*
  * City Density 31 · bước E/F kế hoạch 31A — "Mật độ chi tiết" (Đầy đủ / Cân bằng / Nhẹ / Tối thiểu).
@@ -278,6 +279,9 @@ export function createInstanceDensity31({sources,items,isProtected=()=>false,str
     return {key,list,fixed,protectedCount,region:fixed||!regionOf?null:reg[list[0]],off:false,ranks:fixed?new Float64Array(0):Float64Array.from(list,k=>rank[k]),meshes:[],farSlots:null,farHidden:null,gFar:null,gFarHidden:undefined,k:list.length,near:undefined,box:null};
   });
   const padM=lod?.padM??40,protectM=lod?.protectM??2500,nearM=lod?.nearM??Infinity;
+  // M2-QUALITY: Lite hạ bán kính LOD cây và chi tiết đô thị (preset.treeLodScale / preset.detailLodScale).
+  const lodKind=lod?(sources.some(source=>/^(?:trunks|canopies|farCanopies)$/.test(source.key||'')||/Cây/.test(label))?'tree':'detail'):null;
+  let lodPresetId=null;
   // Hộp bao 3D của ô (từ ma trận instance của nguồn đầu tiên) để đo khoảng cách camera → ô.
   if(lod&&cellSize){
     const first=sources.find(source=>!source.far&&source.mesh.isInstancedMesh)||sources[0],stride0=first.stride||1,matrix=first.mesh.instanceMatrix.array;
@@ -371,16 +375,22 @@ export function createInstanceDensity31({sources,items,isProtected=()=>false,str
   }
   const boxDistance=(box,x,y,z)=>Math.hypot(Math.max(box[0]-x,0,x-box[3]),Math.max(box[1]-y,0,y-box[4]),Math.max(box[2]-z,0,z-box[5]));
   // Cập nhật LOD theo vị trí camera (mỗi khung; chỉ đụng ô đổi trạng thái). Trễ ±6 % tránh nhấp nháy ở biên.
+  // M2-QUALITY: nhân bán kính nearM/protectM theo hệ số LOD của preset hiện hành (Lite thấp, High = 1).
   let lodChanges=0;
   const setLodCamera=position=>{
     if(!lod||!cells[0]?.box)return 0;
+    const preset=activeQualityPreset32();
+    const presetId=preset?.id||'high';
+    const lodScale=lodKind==='tree'?(preset?.treeLodScale??1):(preset?.detailLodScale??1);
+    if(presetId!==lodPresetId){lodPresetId=presetId;for(const cell of cells){cell.near=undefined;cell.inFull=undefined;}}
+    const nearRadius=nearM*lodScale, protectRadius=protectM*lodScale;
     let changed=0;
     for(const cell of cells){
       if(cell.fixed&&!hasFar)continue;
       if(cell.off)continue;   // ô ngoài khu không vẽ gì: bỏ qua, tính lại khi khu được chọn
       const d=boxDistance(cell.box,position.x,position.y,position.z);
-      const radius=cell.fixed?protectM:nearM*nearScale,near=cell.near===undefined?d<radius:cell.near?d<radius*1.06:d<radius*.94;
-      const full=cell.inFull===undefined?d<nearM:cell.inFull?d<nearM*1.06:d<nearM*.94;
+      const radius=cell.fixed?protectRadius:nearRadius*nearScale,near=cell.near===undefined?d<radius:cell.near?d<radius*1.06:d<radius*.94;
+      const full=cell.inFull===undefined?d<nearRadius:cell.inFull?d<nearRadius*1.06:d<nearRadius*.94;
       if(near!==cell.near||full!==cell.inFull){cell.near=near;cell.inFull=full;applyCell(cell);changed++;}
     }
     flushFar();lodChanges+=changed;return changed;

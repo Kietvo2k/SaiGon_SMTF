@@ -20,6 +20,10 @@ import { REGION_ALL_ID, REGION_URL_PARAM, REGION_STORAGE_KEY, REGIONS_31, region
 import { DENSITY_STORAGE_KEY, anisotropyForMode, createModeController, modeById, resolveMode, textureUrlsForMode } from './city-mode-31.js?v=31a';
 import { createTraffic31 } from './city-traffic-31.js?v=32c';
 import { sceneQuery32, sceneView32 } from './scene-context-32.js?v=32a';
+import {
+  QUALITY_PRESET_32_VERSION, activeQualityRuntime32, applyQualityDom32, classifyAdapter32,
+  onQualityPresetChange32, resolveQualityChoice32, resolveQualityPreset32, safeStorage32, startQualityRuntime32
+} from './quality-preset-32.js?v=32a';
 
 const D=window.CITY_DATA;
 const SM=window.SEMANTIC_MATERIALS_08||{records:{},directTaggedBuildings:0,directCoveragePercent:0};
@@ -45,6 +49,10 @@ const modeResolved=resolveMode(params);
 const modePreset=modeById(modeResolved.id)||modeById('preview');
 const effectiveQuality=params.get('quality')||modePreset.quality||requestedQuality;
 const modeTextures=textureUrlsForMode(modePreset.id);
+// M2-QUALITY: preset Lite/High/auto chọn qua ?quality=lite|high|auto (mặc định auto, lưu localStorage).
+// Giá trị cũ performance/balanced/presentation giữ hồ sơ pipeline cũ; mode=lite không kèm quality dùng preset Lite.
+const qualityChoice=resolveQualityChoice32({search:location.search,storage:safeStorage32(),mode:modePreset.id});
+let qualityRun=null;
 let activeLight='day';
 const requestedLight=params.get('light');
 if(requestedLight==='day'||requestedLight==='golden'||requestedLight==='night')activeLight=requestedLight;
@@ -83,9 +91,40 @@ try{
 
 $('#scene').append(renderer.domElement);
 const actualWebGPU=!!renderer.backend?.isWebGPUBackend;
-const visualQuality=resolveVisualQuality(effectiveQuality,actualWebGPU);
+// Nhận diện adapter để auto chọn Lite ngay trên iGPU/phần mềm; GPU rời/không rõ đo thêm FPS 5 giây đầu.
+async function detectAdapterInfo32(activeRenderer,forceGL){
+  try{
+    if(!forceGL&&activeRenderer.backend?.isWebGPUBackend&&typeof navigator!=='undefined'&&navigator.gpu){
+      const adapter=await navigator.gpu.requestAdapter();
+      const info=adapter?.info||(adapter?.requestAdapterInfo?await adapter.requestAdapterInfo():null);
+      const descriptor=[info?.vendor,info?.architecture,info?.device,info?.description].filter(Boolean).join(' ');
+      return {class:classifyAdapter32(descriptor,{fallback:!!adapter?.isFallbackAdapter}),descriptor:descriptor||'webgpu'};
+    }
+    const gl=typeof activeRenderer.getContext==='function'?activeRenderer.getContext():activeRenderer.backend?.gl;
+    const ext=gl?.getExtension?.('WEBGL_debug_renderer_info');
+    const descriptor=ext?`${gl.getParameter(ext.UNMASKED_VENDOR_WEBGL)||''} ${gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)||''}`.trim():'';
+    return {class:classifyAdapter32(descriptor),descriptor:descriptor||'webgl2'};
+  }catch(error){return {class:'unknown',descriptor:''};}
+}
+const adapterInfo=await detectAdapterInfo32(renderer,forceWebGL);
+qualityRun=resolveQualityPreset32({qualityChoice,adapterClass:adapterInfo.class});
+const activePreset=startQualityRuntime32({
+  presetId:qualityRun.presetId,choice:qualityChoice.mode==='legacy'?'legacy':qualityChoice.choice,source:qualityChoice.source,
+  resolvedBy:qualityRun.resolvedBy,adapterClass:adapterInfo.class,adapterDescriptor:adapterInfo.descriptor,pendingAuto:qualityRun.pendingAuto
+});
+const visualQuality=resolveVisualQuality(qualityRun.profileName,actualWebGPU);
 renderer.setPixelRatio(Math.min(devicePixelRatio,visualQuality.maxPixelRatio));
 renderer.setSize(innerWidth,innerHeight);
+const shadowsEnabled=activePreset.shadows!==false&&visualQuality.shadows!==false;
+renderer.shadowMap.enabled=shadowsEnabled;
+applyQualityDom32(document,activePreset);
+materialStatus.mode.quality=visualQuality.id;
+materialStatus.quality={
+  version:QUALITY_PRESET_32_VERSION,choice:qualityChoice.mode==='legacy'?'legacy':qualityChoice.choice,source:qualityChoice.source,
+  resolvedBy:qualityRun.resolvedBy,preset:activePreset.id,profile:visualQuality.id,adapter:adapterInfo,
+  maxVehicles:activePreset.maxVehicles,shadows:shadowsEnabled,rainCanvas:activePreset.rainCanvas!==false,
+  pixelRatio:Math.min(devicePixelRatio,visualQuality.maxPixelRatio),pendingAuto:!!qualityRun.pendingAuto
+};
 const backendElement=$('#backend');
 if(backendElement)backendElement.textContent=actualWebGPU?'WEBGPU / TSL':'WEBGL 2 / TSL FALLBACK';
 document.body.dataset.backend=actualWebGPU?'webgpu':'webgl2';
@@ -113,13 +152,29 @@ const hemi=new THREE.HemisphereLight('#dbe5e4','#665b4f',.88);
 scene.add(hemi);
 const sun=new THREE.DirectionalLight('#fff0ce',3.15);
 sun.position.set(-2300,3500,1800);
-sun.castShadow=true;
+sun.castShadow=shadowsEnabled;
 sun.shadow.mapSize.set(4096,4096);
 Object.assign(sun.shadow.camera,{left:-3300,right:3300,top:3300,bottom:-3300,near:80,far:11000});
 sun.shadow.bias=-0.0001;
 sun.shadow.normalBias=.85;
 sun.shadow.radius=1.35;
 scene.add(sun,sun.target);
+// Auto hạ sang Lite sau 5 giây đo FPS: đồng bộ bóng/rain/DOM ngay; pipeline tự tắt GTAO/bloom qua listener riêng.
+onQualityPresetChange32(preset=>{
+  const shadows=preset?.shadows!==false;
+  renderer.shadowMap.enabled=shadows;
+  sun.castShadow=shadows;
+  applyQualityDom32(document,preset);
+  const runtime=activeQualityRuntime32();
+  if(materialStatus.quality)Object.assign(materialStatus.quality,{
+    preset:preset?.id||'high',maxVehicles:preset?.maxVehicles??Infinity,shadows,rainCanvas:preset?.rainCanvas!==false,
+    resolvedBy:runtime.resolvedBy,pendingAuto:!!runtime.pendingAuto,autoFps:runtime.autoFps??null
+  });
+  if(materialStatus.visualRuntime?.shadows){
+    materialStatus.visualRuntime.shadows.enabled=shadows;
+    if(!shadows)materialStatus.visualRuntime.shadows.type='off';
+  }
+});
 const shadowSystem=createCityShadowSystem({renderer,light:sun,quality:visualQuality,camera});
 
 // The HDRI is lighting context only and is never represented as captured HCMC imagery.
