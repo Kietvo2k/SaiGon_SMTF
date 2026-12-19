@@ -54,9 +54,29 @@ test('tổng tiền ưu tiên số lưu sẵn, nếu không có thì lấy vnd_m
   assert.equal(fineAmountOf({ status: 'paid', amount: 125000 }), 125000);
   assert.equal(fineAmountOf(null), 0);
 
-  assert.equal(sumFineAmounts(fixtures), 18000000 + 18000000 + 18000000 + 4000000 + 4000000 + 4000000 + 18000000 + 0);
+  // Chỉ cộng vi phạm còn hiệu lực: confirmed (VP-2), notified (VP-3, VP-4), paid (VP-5), appealed (VP-6).
+  // Bỏ needs_review (VP-1), cancelled (VP-7), dismissed (VP-8).
+  assert.equal(sumFineAmounts(fixtures), 18000000 + 18000000 + 4000000 + 4000000 + 4000000);
   assert.equal(sumDueAmount(fixtures), 18000000 + 4000000);
   assert.equal(sumPaidAmount(fixtures), 4000000);
+});
+
+test('sumFineAmounts chỉ cộng trạng thái có hiệu lực, bỏ needs_review, dismissed, cancelled và trạng thái lạ', () => {
+  for (const status of ['confirmed', 'notified', 'paid', 'appealed', 'upheld']) {
+    assert.equal(
+      sumFineAmounts([{ status, violation_code: 'RED-LIGHT', vehicle_class: 'car' }]),
+      18000000,
+      `phải cộng ${status}`,
+    );
+  }
+  for (const status of ['needs_review', 'dismissed', 'cancelled', 'khong_co']) {
+    assert.equal(
+      sumFineAmounts([{ status, violation_code: 'RED-LIGHT', vehicle_class: 'car' }]),
+      0,
+      `không cộng ${status}`,
+    );
+  }
+  assert.equal(sumFineAmounts([]), 0);
 });
 
 test('summarizeCounters gom đủ bộ đếm, tiền và điểm GPLX /12', () => {
@@ -64,6 +84,7 @@ test('summarizeCounters gom đủ bộ đếm, tiền và điểm GPLX /12', () 
   assert.equal(summary.due, 2);
   assert.equal(summary.pendingReview, 1);
   assert.equal(summary.completed, 3);
+  assert.equal(summary.totalAmount, 48000000);
   assert.equal(summary.dueAmount, 22000000);
   assert.equal(summary.paidAmount, 4000000);
   assert.equal(summary.licensePointsMax, 12);

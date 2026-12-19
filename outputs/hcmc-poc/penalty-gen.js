@@ -57,23 +57,29 @@ export function penaltyOf(code        , vehicleClass        , excessKmh = 0)    
   return clonePolicy(chosen);
 }
 
+// Một đường tính SPEED: luôn kiểm lớp xe và ngưỡng vượt > 5 km/h trước khi chọn mốc từ catalog.
+function speedPenalty(vehicleClass        , excessKmh        )                      {
+  if (typeof vehicleClass !== 'string' || !VEHICLE_CLASSES.has(vehicleClass)) return unverified();
+  if (!finiteNumber(excessKmh) || excessKmh <= 5) return unverified();
+  const group = vehicleClass === 'motorbike' ? 'motorbike' : 'car';
+  const byClass = RULES['SPEED'];
+  const chosen = selectTier(byClass ? byClass[group] : null, excessKmh) || UNVERIFIED;
+  return clonePolicy(chosen);
+}
+
 // Bản cho Function/backend (tương đương penalties.penalty_for): kiểm lớp xe và tín hiệu tốc độ.
 export function penaltyFor(code        , vehicleClass        , signal                  = {})                      {
   if (typeof vehicleClass !== 'string' || !VEHICLE_CLASSES.has(vehicleClass)) return unverified();
-  const group = vehicleClass === 'motorbike' ? 'motorbike' : 'car';
-  const byClass = RULES[code];
   if (code === 'SPEED') {
     const src = signal && typeof signal === 'object' ? signal : {};
     const speed = src.speed_kmh;
     const limit = src.speed_limit_kmh;
     if (!finiteNumber(speed) || !finiteNumber(limit) || speed < 0 || limit <= 0) return unverified();
-    const excess = speed - limit;
     // Perception của dự án chỉ ghi SPEED khi vượt giới hạn hơn 5 km/h.
-    if (excess <= 5) return unverified();
-    const chosen = selectTier(byClass ? byClass[group] : null, excess) || UNVERIFIED;
-    return clonePolicy(chosen);
+    return speedPenalty(vehicleClass, speed - limit);
   }
-  const chosen = byClass ? byClass[group] : null;
+  const group = vehicleClass === 'motorbike' ? 'motorbike' : 'car';
+  const chosen = RULES[code]?.[group] ?? null;
   return chosen ? clonePolicy(chosen) : unverified();
 }
 
@@ -96,8 +102,11 @@ export function penaltyOfViolation(violation                                  ) 
   if (code) {
     const vehicleClass = typeof violation.vehicle_class === 'string' ? violation.vehicle_class
       : typeof violation.vehicleClass === 'string' ? violation.vehicleClass : 'car';
-    if (finiteNumber(violation.excess_kmh)) return penaltyOf(code, vehicleClass, violation.excess_kmh);
-    return penaltyFor(code, vehicleClass, violation.signal && typeof violation.signal === 'object' ? violation.signal : {});
+    const signal = violation.signal && typeof violation.signal === 'object' ? violation.signal : {};
+    // Mọi ca có mã đều đi qua cùng một đường kiểm lớp xe/ngưỡng tốc độ; excess_kmh chỉ thay tín hiệu SPEED,
+    // và mọi trường penalty/fine do client gửi trong bản ghi đều bị bỏ qua.
+    if (code === 'SPEED' && finiteNumber(violation.excess_kmh)) return speedPenalty(vehicleClass, violation.excess_kmh);
+    return penaltyFor(code, vehicleClass, signal);
   }
   if (violation.penalty && typeof violation.penalty === 'object') {
     const stored = violation.penalty;

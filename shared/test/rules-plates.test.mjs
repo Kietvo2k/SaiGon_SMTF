@@ -23,7 +23,30 @@ import {
 } from '../rules/plates.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const PYTHON = process.env.PYTHON || 'python';
+const PYTHON_MODULES = 'import argparse, hashlib, json, os; print("ok")';
+
+// Tìm Python có các module seed_plates.py cần (stdlib). Không có thì ca chéo skip kèm lý do,
+// không đỏ vì môi trường; ưu tiên HARDTEST_PYTHON, PYTHON rồi .venv backend và lệnh hệ thống.
+function findPython() {
+  const candidates = [
+    process.env.HARDTEST_PYTHON,
+    process.env.PYTHON,
+    join(ROOT, 'outputs/smart-traffic/backend/.venv/Scripts/python.exe'),
+    join(ROOT, 'outputs/smart-traffic/backend/.venv/bin/python'),
+    'python',
+    'python3',
+    'py',
+  ].filter(Boolean);
+  for (const command of candidates) {
+    try {
+      const out = execFileSync(command, ['-c', PYTHON_MODULES], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      if (out.trim() === 'ok') return command;
+    } catch {
+      // thử ứng viên kế tiếp
+    }
+  }
+  return null;
+}
 
 test('plateFor tất định, đúng định dạng biển VN và khớp hằng số gốc', () => {
   assert.equal(SEED_PLATES, 31031);
@@ -80,11 +103,16 @@ test('biển kịch bản: đúng 6 biển từ catalog, cờ is_scenario và kh
   assert.equal(plateFor(1, 0, 'motorbike').is_scenario, false, 'khác định dạng nhóm xe thì không phải biển kịch bản');
 });
 
-test('test chéo: generateAll và plateFor khớp toàn bộ plates.json do seed_plates.py sinh', () => {
+test('test chéo: generateAll và plateFor khớp toàn bộ plates.json do seed_plates.py sinh', t => {
+  const python = findPython();
+  if (!python) {
+    t.skip('không tìm thấy Python có các module argparse, hashlib, json, os cho seed_plates.py');
+    return;
+  }
   const temp = mkdtempSync(join(tmpdir(), 'smtf-plates-'));
   try {
     const out = join(temp, 'plates.json');
-    execFileSync(PYTHON, [join(ROOT, 'outputs/smart-traffic/backend/app/seed/seed_plates.py'), '--out', out], { stdio: 'pipe' });
+    execFileSync(python, [join(ROOT, 'outputs/smart-traffic/backend/app/seed/seed_plates.py'), '--out', out], { stdio: 'pipe' });
     const pyRows = JSON.parse(readFileSync(out, 'utf8'));
     const owners = JSON.parse(readFileSync(join(ROOT, 'outputs/smart-traffic/backend/app/seed/owners.json'), 'utf8'));
     assert.equal(owners.length, 200);

@@ -6,6 +6,7 @@ import {
   VIOLATION_CODES,
   VIOLATION_LABEL_FALLBACK,
   VIOLATION_LABELS,
+  PENALTY_RULES,
 } from '../gen/catalog.ts';
 import { applyTransition, canTransition } from '../rules/lifecycle.ts';
 
@@ -15,6 +16,7 @@ const SPEC_CODES = [
 ];
 const labelOf = code => VIOLATION_LABELS[String(code ?? '')] ?? VIOLATION_LABEL_FALLBACK;
 const NOW = '2026-12-20T09:00:00Z';
+const RED_LIGHT_CAR_POINTS = PENALTY_RULES['RED-LIGHT'].car.license_deduction_points;
 
 test('bảng nhãn đủ 12 mã của đặc tả, mỗi mã một nhãn riêng, khác nhãn chung', () => {
   assert.deepEqual([...VIOLATION_CODES].sort(), [...SPEC_CODES].sort());
@@ -42,14 +44,14 @@ test('chế độ tự động: needs_review → confirmed → notified không c
   assert.equal(canTransition('confirmed', 'notified', 'system'), true);
   const confirmed = applyTransition(record, 'confirmed', { id: 'system', role: 'system' }, NOW);
   assert.equal(confirmed.record.status, 'confirmed');
-  assert.deepEqual(confirmed.effects, [{ type: 'deduct_points', points: 4 }]);
+  assert.deepEqual(confirmed.effects, [{ type: 'deduct_points', points: RED_LIGHT_CAR_POINTS }]);
   const notified = applyTransition(confirmed.record, 'notified', { id: 'system', role: 'system' }, NOW);
   assert.equal(notified.record.status, 'notified');
   assert.deepEqual(notified.effects, [{ type: 'allow_payment' }]);
 });
 
 test('chế độ tự động sinh khiếu nại: notified → appealed (disputed cũ) bởi hệ thống, cán bộ giữ nguyên → notified', () => {
-  let record = { id: 'VP-AUTO-001', status: 'notified', violation_code: 'RED-LIGHT', vehicle_class: 'car', points_deducted: 4 };
+  let record = { id: 'VP-AUTO-001', status: 'notified', violation_code: 'RED-LIGHT', vehicle_class: 'car', points_deducted: RED_LIGHT_CAR_POINTS };
   assert.equal(canTransition('notified', 'appealed', 'system'), true);
   record = applyTransition(record, 'appealed', { id: 'system', role: 'system' }, NOW).record;
   assert.equal(record.status, 'appealed');
@@ -57,5 +59,5 @@ test('chế độ tự động sinh khiếu nại: notified → appealed (disput
   const back = applyTransition(record, 'notified', { id: 'officer1', role: 'officer' }, NOW);
   assert.equal(back.record.status, 'notified');
   assert.deepEqual(back.effects, [{ type: 'allow_payment' }]);
-  assert.equal(back.record.points_deducted, 4);
+  assert.equal(back.record.points_deducted, RED_LIGHT_CAR_POINTS);
 });

@@ -1,5 +1,8 @@
 {
   "laneBlockJunctionId": "HX-01",
+  "seed": 31031,
+  "series": "ABCDEFGHKLMNPRSTUVWXYZ",
+  "colors": ["trắng", "đen", "xám", "bạc", "đỏ", "xanh dương", "xanh lá", "vàng", "nâu", "cam", "hồng", "tím"],
   "plates": [
     { "slot": 1, "gen": 0, "plate": "51K-888.88", "vehicle_class": "car" },
     { "slot": 2, "gen": 0, "plate": "59-X9 999.99", "vehicle_class": "motorbike" },

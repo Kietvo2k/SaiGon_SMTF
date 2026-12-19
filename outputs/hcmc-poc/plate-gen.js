@@ -1,13 +1,11 @@
 // TỆP SINH TỰ ĐỘNG — sửa tệp trong shared/rules rồi chạy npm run gen:rules
 // Sinh biển số tất định từ seed — port đúng plateFor32 (3D) và seed_plates.py (Python).
 // Thuật toán băm/mulberry32 dùng số nguyên uint32 để bản JS/Python/TS cho kết quả giống hệt nhau.
-import { SCENARIO_PLATES } from './catalog-gen.js?v=1';
+import { PLATE_COLORS, PLATE_SERIES, SCENARIO_PLATES, SEED_PLATES } from './catalog-gen.js?v=1';
 
-export const SEED_PLATES = 31031;
-export const PLATE_SERIES = 'ABCDEFGHKLMNPRSTUVWXYZ';
-export const PLATE_COLORS = Object.freeze([
-  'trắng', 'đen', 'xám', 'bạc', 'đỏ', 'xanh dương', 'xanh lá', 'vàng', 'nâu', 'cam', 'hồng', 'tím',
-]);
+// Hằng số sinh biển lấy từ shared/catalog/scenarios.json qua tệp sinh; tái xuất giữ nguyên chữ ký cũ.
+export { PLATE_COLORS, PLATE_SERIES, SEED_PLATES };
+
 export const PLATE_PATTERNS = Object.freeze({
   car: /^[0-9]{2}[A-Z][0-9]?-[0-9]{3}\.[0-9]{2}$/,
   motorbike: /^[0-9]{2}-[A-Z][0-9] [0-9]{3}\.[0-9]{2}$/,
@@ -108,7 +106,7 @@ export function plateFor(
     plate = `51${letter}${mid}-${pad(n, 3)}.${pad(p, 2)}`;
   }
   const k2 = rnd();
-  const color = PLATE_COLORS[Math.floor((k2 * 12) / 4294967296)];
+  const color = PLATE_COLORS[Math.floor((k2 * PLATE_COLORS.length) / 4294967296)];
   const k3 = rnd();
   const ownerName = owners.length ? owners[Math.floor((k3 * owners.length) / 4294967296)] : `Chủ xe ${slot}`;
   const k4 = rnd();

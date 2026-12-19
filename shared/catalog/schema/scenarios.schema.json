@@ -3,10 +3,18 @@
   "$id": "https://smtf.local/catalog/schema/scenarios.schema.json",
   "title": "Kịch bản và biển số kịch bản",
   "type": "object",
-  "required": ["laneBlockJunctionId", "plates"],
+  "required": ["laneBlockJunctionId", "seed", "series", "colors", "plates"],
   "additionalProperties": false,
   "properties": {
     "laneBlockJunctionId": { "type": "string", "pattern": "^[A-Z]{2}-[0-9]{2}$" },
+    "seed": { "type": "integer", "minimum": 0 },
+    "series": { "type": "string", "minLength": 1, "pattern": "^[A-Z]+$" },
+    "colors": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
     "plates": {
       "type": "array",
       "minItems": 1,

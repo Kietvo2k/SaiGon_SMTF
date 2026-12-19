@@ -13,6 +13,7 @@ import {
   pointsOfViolation,
   publicPenalty,
 } from '../rules/penalty.ts';
+import { fineAmountOf } from '../rules/counters.ts';
 
 test('policy cho 12 cặp mã/loại xe đã hỗ trợ khớp bảng cũ (test_penalty_authority)', () => {
   const cases = [
@@ -60,6 +61,13 @@ test('SPEED dùng tốc độ đo và giới hạn đoạn thực tế, đúng n
 });
 
 test('policy thiếu dữ liệu hoặc chưa xác minh không thể bị ghi đè bởi dữ kiện giả', () => {
+  const forged = {
+    vnd_min: 1,
+    vnd_max: 1,
+    verified: true,
+    license_deduction_points: 99,
+    source: 'Nguồn giả',
+  };
   const unverifiedInputs = [
     ['RED-LIGHT', 'bicycle', {}],
     ['UNKNOWN', 'car', {}],
@@ -80,15 +88,49 @@ test('policy thiếu dữ liệu hoặc chưa xác minh không thể bị ghi đ
     ['NO-PRIORITY', 'motorbike', {}],
   ];
   for (const [code, vehicle, signal] of unverifiedInputs) {
-    const penalty = penaltyFor(code, vehicle, {
-      ...signal,
-      penalty: { vnd_min: 1, vnd_max: 1, verified: true, license_deduction_points: 99, source: 'Nguồn giả' },
-    });
+    const penalty = penaltyFor(code, vehicle, { ...signal, penalty: forged });
     assert.equal(penalty.verified, false, `${code}/${vehicle}`);
     assert.notEqual(penalty.source, 'Nguồn giả', `${code}/${vehicle}`);
     assert.notEqual(penalty.vnd_min, 1, `${code}/${vehicle}`);
     assert.notEqual(penalty.license_deduction_points, 99, `${code}/${vehicle}`);
+
+    // Cùng đầu vào nhưng ở dạng bản ghi vi phạm có trường penalty/fine client gửi: vẫn tính từ catalog.
+    const record = { violation_code: code, vehicle_class: vehicle, ...signal, penalty: forged, fine: forged };
+    const fromRecord = penaltyOfViolation(record);
+    assert.equal(fromRecord.verified, false, `bản ghi ${code}/${vehicle}`);
+    assert.notEqual(fromRecord.source, 'Nguồn giả', `bản ghi ${code}/${vehicle}`);
+    assert.notEqual(fromRecord.vnd_min, 1, `bản ghi ${code}/${vehicle}`);
+    assert.notEqual(fromRecord.license_deduction_points, 99, `bản ghi ${code}/${vehicle}`);
   }
+
+  // Bản ghi đã xác minh: mức phạt, điểm và số tiền lấy từ catalog, không nhận penalty/fine client gửi.
+  const forgedRecord = {
+    violation_code: 'RED-LIGHT',
+    vehicle_class: 'car',
+    status: 'notified',
+    penalty: forged,
+    fine: forged,
+    points_deducted: 99,
+  };
+  const catalogPenalty = penaltyOfViolation(forgedRecord);
+  assert.deepEqual(
+    [catalogPenalty.vnd_min, catalogPenalty.vnd_max, catalogPenalty.license_deduction_points, catalogPenalty.verified],
+    [18000000, 20000000, 4, true],
+  );
+  assert.equal(pointsOfViolation(forgedRecord), 4);
+  assert.equal(fineAmountOf(forgedRecord), 18000000);
+});
+
+test('penaltyOfViolation một đường tính phạt: luôn kiểm lớp xe và ngưỡng > 5 km/h dù có excess_kmh', () => {
+  assert.equal(penaltyOfViolation({ violation_code: 'SPEED', vehicle_class: 'car', excess_kmh: 0 }).verified, false);
+  assert.equal(penaltyOfViolation({ violation_code: 'SPEED', vehicle_class: 'car', excess_kmh: 5 }).verified, false);
+  assert.equal(penaltyOfViolation({ violation_code: 'SPEED', vehicle_class: 'car', excess_kmh: 7 }).vnd_min, 800000);
+  assert.equal(penaltyOfViolation({ violation_code: 'SPEED', vehicle_class: 'car', excess_kmh: 12 }).vnd_min, 4000000);
+  assert.equal(penaltyOfViolation({ violation_code: 'SPEED', vehicle_class: 'bicycle', excess_kmh: 40 }).verified, false);
+  assert.equal(penaltyOfViolation({ violation_code: 'SPEED', vehicle_class: 'bicycle', signal: { speed_kmh: 90, speed_limit_kmh: 50 } }).verified, false);
+  assert.equal(penaltyOfViolation({ violation_code: 'RED-LIGHT', vehicle_class: 'bicycle', excess_kmh: 40 }).verified, false);
+  assert.equal(penaltyOfViolation({ violation_code: 'RED-LIGHT', vehicle_class: 'khong_co', excess_kmh: 12 }).verified, false);
+  assert.equal(penaltyOfViolation({ violation_code: 'RED-LIGHT', vehicle_class: 'car', excess_kmh: 12 }).vnd_min, 18000000);
 });
 
 test('số đo không hữu hạn, null, object hay quá lớn đều giữ chưa xác minh (test_penalty_authority)', () => {
