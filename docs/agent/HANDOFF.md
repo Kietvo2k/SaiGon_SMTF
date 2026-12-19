@@ -4,6 +4,8 @@
 
 ## Đọc trước khi tiếp tục
 
+Từ `M0-AGENTS`, nguồn chỉ dẫn chung là [AGENTS.md](../../AGENTS.md). Brief của lát nằm trong git tại `tasks/<ID>/brief.json` và `tasks/<ID>/BRIEF.md`; nhận việc bằng `npm run agent:start <ID>` và kiểm bằng `npm run check`. Preflight vẫn rơi về `work/smtf-agent/briefs/<ID>.json` cho brief cũ, biên nhận và kết quả vẫn ghi trong `work/smtf-agent/`.
+
 1. Đọc [đặc tả](PUBLIC-DEMO-SPEC.md), [hợp đồng UI–lõi](CONTRACT-PUBLIC-DEMO.md) và [quy tắc](RULES.md). Xem [quyết định mới nhất](DECISIONS.md) khi một tài liệu cũ diễn giải khác.
 2. Mở `work/smtf-agent/ledger.md` của worktree, tìm ID đang làm, số vòng đã dùng và SHA ứng viên gần nhất. Nếu nhận việc mới, đối chiếu nhánh, thư mục và SHA với brief của điều phối viên. Lệnh preflight nằm trong [quy tắc](RULES.md).
 3. Khi khôi phục sau compact hoặc đổi agent, đọc lại brief và tệp kết quả của vòng trước. Tiếp tục từ lần kiểm chưa đạt, tránh lặp lại việc đã nghiệm thu. Cập nhật ledger trong lần bàn giao kế tiếp.

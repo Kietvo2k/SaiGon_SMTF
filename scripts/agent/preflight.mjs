@@ -5,10 +5,12 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const specPath = 'docs/agent/PUBLIC-DEMO-SPEC.md';
+const specVersions = { 'public-demo-v1': specPath, 'plan-2026-12': 'docs/agent/PLAN-2026-12.md' };
+const planPath = specVersions['plan-2026-12'];
 const requiredReads = ['AGENTS.md', 'docs/agent/RULES.md', 'docs/agent/HANDOFF.md', 'docs/agent/CONTRACT-PUBLIC-DEMO.md', specPath];
 const stateDir = 'work/smtf-agent';
 const statusList = ['ready', 'blocked', 'failed'];
-const roleList = ['coordinator', 'planner', 'code', 'hardtest', 'meta', 'cross', 'review', 'browser-qa'];
+const roleList = ['coordinator', 'planner', 'code', 'docs', 'hardtest', 'meta', 'cross', 'review', 'browser-qa'];
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const notEmpty = value => typeof value === 'string' && value.trim().length > 0;
@@ -35,10 +37,24 @@ function repoPath(root, name) {
 function requirementText(spec, code) {
   const headings = [...spec.matchAll(/^(#{2,5})\s+([^\r\n]+)$/gm)];
   const position = headings.findIndex(heading => new RegExp(`^\\[?${code}(?:\\]|[\\s:–—.]|$)`).test(heading[2]));
-  ensure(position !== -1, `Đặc tả thiếu mục ${code}.`);
+  if (position === -1) {
+    // Kế hoạch 12/2026 ghi mã lát dạng dòng bảng: | `M0-AGENTS` | ...
+    const row = new RegExp(`^\\|[ \\t]*\`?${code}\`?[ \\t]*\\|.*$`, 'm').exec(spec);
+    ensure(row, `Đặc tả thiếu mục ${code}.`);
+    return row[0].trim();
+  }
   const start = headings[position];
   const end = headings.slice(position + 1).find(heading => heading[1].length <= start[1].length);
   return spec.slice(start.index, end?.index).trimEnd();
+}
+
+function readBrief(root, task) {
+  const candidates = [`tasks/${task}/brief.json`, `${stateDir}/briefs/${task}.json`];
+  for (const name of candidates) {
+    const path = repoPath(root, name);
+    if (existsSync(path)) return { name, bytes: readFileSync(path) };
+  }
+  throw new Error(`Không thấy brief ${task}: tasks/${task}/brief.json hoặc ${stateDir}/briefs/${task}.json.`);
 }
 
 function verifyReport(root, reportPath, receipt, brief, head) {
@@ -83,21 +99,22 @@ function main() {
   const root = realpathSync(git('rev-parse', '--show-toplevel').trim());
   const head = git('rev-parse', 'HEAD').trim();
   const branch = git('branch', '--show-current').trim();
-  const briefBytes = readFileSync(repoPath(root, `${stateDir}/briefs/${task}.json`));
+  const { name: briefName, bytes: briefBytes } = readBrief(root, task);
   const brief = JSON.parse(briefBytes);
   ensure(brief.task === task && brief.role === role, 'ID hoặc vai trò không khớp brief.');
   ensure(branch && brief.branch === branch && notEmpty(brief.worktree) && relative(root, realpathSync(brief.worktree)) === '',
     'Sai nhánh hoặc worktree của brief.');
   ensure(hash(brief.baseSha) && spawnSync('git', ['merge-base', '--is-ancestor', brief.baseSha, head], { cwd: root }).status === 0,
     'SHA nền phải là tổ tiên của HEAD.');
-  ensure(brief.specVersion === 'public-demo-v1' && Number.isInteger(brief.round) && brief.round >= 0 && brief.round <= 2
+  ensure(Object.hasOwn(specVersions, brief.specVersion) && Number.isInteger(brief.round) && brief.round >= 0 && brief.round <= 2
     && stringList(brief.requirements) && brief.requirements.length > 0 && brief.requirements.every(id)
     && new Set(brief.requirements).size === brief.requirements.length
     && stringList(brief.writablePaths) && stringList(brief.requiredReads ?? []), 'Brief thiếu phiên bản, yêu cầu, vòng sửa hoặc phạm vi.');
   if (['planner', 'review', 'browser-qa'].includes(role)) ensure(brief.writablePaths.length === 0, 'Vai trò chỉ đọc phải có phạm vi ghi trống.');
   for (const name of brief.writablePaths) repoPath(root, name);
 
-  const docs = [...new Set([...requiredReads, ...(brief.requiredReads ?? [])])].map(path => {
+  const reads = [...requiredReads, ...(brief.specVersion === 'plan-2026-12' ? [planPath] : []), ...(brief.requiredReads ?? [])];
+  const docs = [...new Set(reads)].map(path => {
     const bytes = readFileSync(repoPath(root, path));
     return { path, sha256: sha256(bytes), text: bytes.toString('utf8') };
   });
@@ -125,13 +142,14 @@ function main() {
   if (verify) return verifyReport(root, result, receipt, brief, head);
 
   // Xác minh tất cả mục trước khi ghi biên nhận cho lần đọc này.
-  const sections = brief.requirements.map(code => requirementText(docs.find(doc => doc.path === specPath).text, code));
+  const requirementDoc = specVersions[brief.specVersion];
+  const sections = brief.requirements.map(code => requirementText(docs.find(doc => doc.path === requirementDoc).text, code));
   mkdirSync(dirname(receiptPath), { recursive: true });
   if (!existsSync(receiptPath)) writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
   for (const doc of docs) {
-    console.log(`\n--- ${doc.path} · ${doc.sha256} ---\n${doc.path === specPath ? sections.join('\n\n') : doc.text}`);
+    console.log(`\n--- ${doc.path} · ${doc.sha256} ---\n${doc.path === requirementDoc ? sections.join('\n\n') : doc.text}`);
   }
-  console.log(`\nVòng ${brief.round}/2 · ${task}/${role} · Phạm vi: ${brief.writablePaths.join(', ') || 'chỉ đọc'}\nBiên nhận: ${receipt.digest}`);
+  console.log(`\nVòng ${brief.round}/2 · ${task}/${role} · Brief: ${briefName} · Phạm vi: ${brief.writablePaths.join(', ') || 'chỉ đọc'}\nBiên nhận: ${receipt.digest}`);
 }
 
 try {

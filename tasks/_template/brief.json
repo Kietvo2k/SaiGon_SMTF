@@ -1,0 +1,14 @@
+{
+  "task": "<ID>",
+  "role": "code",
+  "branch": "plan12/<nhánh>",
+  "worktree": "F:/đường/dẫn/worktree",
+  "baseSha": "<SHA đầy đủ 40 ký tự>",
+  "specVersion": "plan-2026-12",
+  "requirements": ["<ID>"],
+  "writablePaths": ["tasks/<ID>/"],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "<một ca biên thể hiện đã hiểu yêu cầu>",
+  "firstCheck": "npm run check"
+}

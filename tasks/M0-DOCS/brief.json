@@ -1,0 +1,14 @@
+{
+  "task": "M0-DOCS",
+  "role": "docs",
+  "branch": "plan12/m0-docs",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m0",
+  "baseSha": "85f7db3ec3e856e392405dd4bf2fba16ee30c688",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M0-DOCS"],
+  "writablePaths": ["docs/", "README.md", ".gitignore", "tasks/M0-DOCS/"],
+  "requiredReads": ["docs/agent/PLAN-2026-12.md"],
+  "round": 0,
+  "edgeCase": "Link tới tệp đã gỡ khỏi cây git (còn trong tag archive/docs-2026-12) phải bị phát hiện; tệp trong work/ bỏ theo dõi không làm gãy test sim.",
+  "firstCheck": "node --test scripts/agent/preflight.test.mjs"
+}

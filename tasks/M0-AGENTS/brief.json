@@ -1,0 +1,27 @@
+{
+  "task": "M0-AGENTS",
+  "role": "code",
+  "branch": "plan12/m0-docs",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m0",
+  "baseSha": "85f7db3ec3e856e392405dd4bf2fba16ee30c688",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M0-AGENTS"],
+  "writablePaths": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "opencode.json",
+    ".codex/",
+    ".claude/settings.json",
+    "scripts/agent/",
+    "scripts/perf-soak-32.cjs",
+    "tasks/",
+    "package.json",
+    "docs/agent/RULES.md",
+    "docs/agent/HANDOFF.md"
+  ],
+  "requiredReads": ["docs/agent/PLAN-2026-12.md"],
+  "round": 0,
+  "edgeCase": "Brief chỉ nằm trong tasks/<ID>/brief.json vẫn chạy được, brief cũ chỉ có trong work/smtf-agent/briefs rơi về được, và specVersion lạ bị từ chối.",
+  "firstCheck": "node --test scripts/agent/preflight.test.mjs"
+}

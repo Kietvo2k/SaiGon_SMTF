@@ -114,7 +114,7 @@ function peak(xs) { const v = xs.filter(x => Number.isFinite(x)); return v.lengt
 const round = (x, d = 3) => (x == null || !Number.isFinite(x) ? null : Number(x.toFixed(d)));
 
 // Nguồn tải: đo giá trị, quy về "phần ngân sách" (0–1) để so được các đơn vị khác nhau.
-// Ngân sách là mức mong muốn cho chạy 24/7 (tham chiếu docs/PERFORMANCE-24-7.md mục 4); chỉ dùng để XẾP HẠNG.
+// Ngân sách là mức mong muốn cho chạy 24/7 (tham chiếu docs/agent/PLAN-2026-12.md mục 6); chỉ dùng để XẾP HẠNG.
 const BUDGETS = {
   cpu_pct: 10,          // % một lõi cho luồng chính khi đang xem
   ws_mb_per_hour: 50,   // web nhận qua WebSocket
@@ -548,7 +548,7 @@ function scoreLoad(unit, value) {
   lines.push('|---|---|---|---|');
   topLoads.forEach((c, i) => lines.push(`| ${i + 1} | ${c.name} | ${c.detail} | ${fmt(c.score, 2)}× (ngân sách ${BUDGETS[c.unit]} ${c.unit}) |`));
   lines.push('');
-  lines.push(`Ngân sách xếp hạng: CPU ${BUDGETS.cpu_pct} %/lõi, WS ${BUDGETS.ws_mb_per_hour} MB/giờ, đĩa ${BUDGETS.disk_mb_per_hour} MB/giờ, request ${BUDGETS.req_per_min}/phút (theo docs/PERFORMANCE-24-7.md mục 4).`);
+  lines.push(`Ngân sách xếp hạng: CPU ${BUDGETS.cpu_pct} %/lõi, WS ${BUDGETS.ws_mb_per_hour} MB/giờ, đĩa ${BUDGETS.disk_mb_per_hour} MB/giờ, request ${BUDGETS.req_per_min}/phút (theo docs/agent/PLAN-2026-12.md mục 6).`);
   lines.push('');
   if (errors.length) {
     lines.push('## Lỗi trang ghi được (40 dòng đầu)');

@@ -1,0 +1,9 @@
+{
+  "name": "saigon-smtf",
+  "private": true,
+  "scripts": {
+    "agent:start": "node scripts/agent/start.mjs",
+    "check": "npm run check:docs && node scripts/hardtest/run.mjs --profile ci",
+    "check:docs": "node scripts/agent/check-docs.mjs"
+  }
+}
