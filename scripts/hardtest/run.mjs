@@ -10,6 +10,8 @@ import { verifyReleaseInputs } from './evidence.mjs';
 import { KPI_DURATION_S, KPI_SCENARIO, KPI_SEEDS, validateKpi } from './kpi.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+// npm workspaces đưa gói lên node_modules gốc; tìm ở web trước rồi tới gốc.
+const workspaceBin = (rel) => [join(root, 'outputs/smart-traffic/web/node_modules', rel), join(root, 'node_modules', rel)].find((file) => existsSync(file)) ?? join('node_modules', rel);
 const webRoot = join(root, 'outputs/smart-traffic/web');
 const node = process.execPath;
 const minute = 60_000;
@@ -57,14 +59,14 @@ function ciChecks(outputDir) {
     {
       id: 'WEB-TYPECHECK',
       command: node,
-      args: ['node_modules/typescript/bin/tsc', '--noEmit'],
+      args: [workspaceBin('typescript/bin/tsc'), '--noEmit'],
       cwd: webRoot,
       timeoutMs: 3 * minute,
     },
     {
       id: 'WEB-TEST',
       command: node,
-      args: ['node_modules/vitest/vitest.mjs', 'run', '--reporter=json', '--outputFile', vitestReport],
+      args: [workspaceBin('vitest/vitest.mjs'), 'run', '--reporter=json', '--outputFile', vitestReport],
       cwd: webRoot,
       timeoutMs: 3 * minute,
       reporter: 'vitest',
@@ -73,7 +75,7 @@ function ciChecks(outputDir) {
     {
       id: 'WEB-BUILD',
       command: node,
-      args: ['node_modules/vite/bin/vite.js', 'build', '--outDir', join(outputDir, 'web-build')],
+      args: [workspaceBin('vite/bin/vite.js'), 'build', '--outDir', join(outputDir, 'web-build')],
       cwd: webRoot,
       timeoutMs: 3 * minute,
     },
