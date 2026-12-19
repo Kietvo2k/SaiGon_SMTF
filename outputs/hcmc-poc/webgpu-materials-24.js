@@ -140,6 +140,9 @@ const marinaParts=new Map(Object.entries(CORRECTIONS.marinaCentral.parts).map(([
 const grandMarinaHeightCorrections=new Map(Object.entries(CORRECTIONS.grandMarina.parts).map(([id,value])=>[Number(id),value]));
 // Bước C 31A: bảng sửa lỗi công trình runtime (data/bridge-corrections-31.js). Mỗi mục có lý do: ẩn footprint xuyên mặt
 // cầu/nằm trong mặt đường, hoặc nâng đáy mái/hạ đỉnh. Không sửa CITY_DATA; công trình signature không có trong bảng.
+// M2-ASSETS: chế độ app=smart khởi động sau lớp nền (đường + nhà gần); chờ các ô chi tiết gộp xong
+// trước khi đọc biến dữ liệu toàn cục chi tiết (BRIDGE_CORRECTIONS_31, SIGNATURE_REGISTRY_31, …).
+if(globalThis.__bacDetailsReady)await globalThis.__bacDetailsReady;
 const BRIDGE_FIXES=new Map((window.BRIDGE_CORRECTIONS_31?.buildings||[]).map(entry=>[Number(entry.id),entry]));
 const renderBuildings=D.buildings.map(source=>{
   const id=Number(source.id),fix=BRIDGE_FIXES.get(id);
@@ -1316,7 +1319,9 @@ await renderer.compileAsync(scene,camera);
   try{
     cityDensity.prewarmRegions();
     const warm=camera.clone();warm.position.set(preset.target.x+preset.distance*Math.sin(preset.polar)*Math.sin(preset.az),preset.target.y+preset.distance*Math.cos(preset.polar),preset.target.z+preset.distance*Math.sin(preset.polar)*Math.cos(preset.az));warm.lookAt(preset.target);warm.updateMatrixWorld(true);
-    for(const region of REGIONS_31){setProgress(97,`Đang nạp pipeline khu · ${region.short}…`);cityDensity.previewRegion(region.id);await renderer.compileAsync(scene,warm);}
+    // M2-ASSETS: app=smart chỉ còn dữ liệu khu Bắc — không biên dịch sẵn pipeline các khu khác.
+    const regionsToWarm=isSmart32?REGIONS_31.filter(region=>region.id==='bac'):REGIONS_31;
+    for(const region of regionsToWarm){setProgress(97,`Đang nạp pipeline khu · ${region.short}…`);cityDensity.previewRegion(region.id);await renderer.compileAsync(scene,warm);}
   }catch(error){console.warn('Khu mô phỏng: biên dịch sẵn thất bại',error);}
   cityDensity.previewRegion(original,originalSource);
   materialStatus.region.warmMs=Math.round(performance.now()-started);
