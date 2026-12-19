@@ -1,0 +1,20 @@
+{
+  "task": "M4-MODEL-SLOT",
+  "role": "code",
+  "branch": "plan12/m4-model-slot",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m4-model-slot",
+  "baseSha": "4b7ac8d5f4e6ff4c4ceb5152b0d5a063c19ae342",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M4-MODEL-SLOT"],
+  "writablePaths": [
+    "models/",
+    "shared/ai/",
+    "scripts/model/",
+    "package.json",
+    "tasks/M4-MODEL-SLOT/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Ảnh đầu vào có tỉ lệ khác 416×416 (hoặc bị letterbox) và ảnh hợp lệ không có xe: hộp trả về phải được gỡ letterbox về toạ độ chuẩn hoá trong ảnh gốc; khi mô hình chạy xong với 0 hộp phải báo trạng thái không phát hiện thay vì lỗi, còn thiếu tệp model.onnx thì model:eval in \"chưa có mô hình, xem models/README.md\" và thoát mã 2.",
+  "firstCheck": "node --test shared/ai/*.test.mjs scripts/model/*.test.mjs"
+}
