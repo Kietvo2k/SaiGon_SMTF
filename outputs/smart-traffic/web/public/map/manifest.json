@@ -1,0 +1,32 @@
+{
+  "version": "map-geojson-1",
+  "generatedBy": "scripts/build-map-geojson.mjs",
+  "projection": {
+    "lon0": 106.7115,
+    "lat0": 10.779,
+    "sx": 109355.8547,
+    "sy": 110574,
+    "source": "outputs/hcmc-poc/scripts/prepare_scene.py"
+  },
+  "attribution": "© OpenStreetMap contributors, ODbL 1.0.",
+  "counts": {
+    "roads": 1096,
+    "junctions": 6,
+    "cameras": 10,
+    "water": 29,
+    "green": 71,
+    "graphNodes": 983,
+    "graphEdges": 1086,
+    "heatEdges": 1073
+  },
+  "files": {
+    "roads.geojson": 223432,
+    "junctions.geojson": 3183,
+    "cameras.geojson": 5229,
+    "boundary.geojson": 848,
+    "water.geojson": 47626,
+    "green.geojson": 27641,
+    "heat.json": 94280,
+    "route-graph.json": 230516
+  }
+}

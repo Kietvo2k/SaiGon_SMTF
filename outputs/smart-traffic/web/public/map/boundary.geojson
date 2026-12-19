@@ -1,0 +1,47 @@
+{
+  "type": "FeatureCollection",
+  "name": "north-boundary",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "north-boundary",
+      "properties": {
+        "id": "north-boundary",
+        "name": "Khu Bắc",
+        "bboxScene": [
+          -3007,
+          -3207,
+          2249,
+          -358
+        ]
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              106.684003,
+              10.808003
+            ],
+            [
+              106.732066,
+              10.808003
+            ],
+            [
+              106.732066,
+              10.782238
+            ],
+            [
+              106.684003,
+              10.782238
+            ],
+            [
+              106.684003,
+              10.808003
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}
