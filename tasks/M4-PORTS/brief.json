@@ -1,0 +1,14 @@
+{
+  "task": "M4-PORTS",
+  "role": "code",
+  "branch": "plan12/m4-ports",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m4-ports",
+  "baseSha": "4b7ac8d5f4e6ff4c4ceb5152b0d5a063c19ae342",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M4-PORTS"],
+  "writablePaths": ["shared/ports/", "integrations/README.md", "docs/INTEGRATION.md", "tasks/M4-PORTS/"],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "PaymentQR từ chối số tiền 0 hoặc âm; nội dung tiếng Việt có dấu được chuẩn hoá không dấu trước khi vào QR",
+  "firstCheck": "node --test shared/ports/*.test.mjs"
+}
