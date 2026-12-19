@@ -1,0 +1,5 @@
+{
+  "boards": ["VMS-01", "VMS-02", "VMS-03", "VMS-04"],
+  "modes": ["auto", "manual"],
+  "textMax": 60
+}

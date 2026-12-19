@@ -6,6 +6,8 @@
 //   - WS: tin nhắn đầu {"type":"auth","token"} trong 5 s; lệnh cmd.* đến từ backend qua WS.
 // Không dùng `process`; chạy được trong Node (test) và trình duyệt.
 import { TRAFFIC_KINDS, createTrafficGeometry31 } from './city-traffic-sim-31.js?v=32c';
+import { DEFAULT_API_BASE, VMS_IDS as VMS_IDS_32 } from './catalog-gen.js?v=1';
+export { VMS_IDS_32 };
 export const TRANSPORT_32_VERSION = 'transport-32a';
 export const STATION_ID_32 = 'STATION-3D-01';
 export const HEARTBEAT_S = 15;
@@ -16,7 +18,6 @@ export const FRAME_FPS_32 = 2;          // khung stream cho camera đang mở: �
 // Tài khoản trạm trong seed DEV (app/seed/accounts.json). Chỉ dùng trên máy cục bộ; đổi trước khi trình bày.
 export const STATION_LOGIN_32 = Object.freeze({ username: 'station-3d', password: 'SaiGon@2026' });
 export const STATION_TOKEN_KEY_32 = 'smart_station_token_32';
-const DEFAULT_API_32 = 'http://127.0.0.1:8900';
 const LOOPBACK_HOSTS_32 = ['127.0.0.1', 'localhost', '[::1]'];
 // Trường của ViolationIn (mục 4.4). Perception còn sinh thêm trường giao diện (status, review…) — không gửi.
 const VIOLATION_FIELDS_32 = [
@@ -33,7 +34,7 @@ export function resolveApiBase32(search = '', pageOrigin = globalThis.location?.
     const page = new URL(pageOrigin);
     if (LOOPBACK_HOSTS_32.includes(page.hostname) && page.port === '8088' && ['http:', 'https:'].includes(page.protocol)) dockerOrigin = page.origin;
   } catch { /* Node/test hoặc trang không có origin */ }
-  const defaultApi = dockerOrigin || DEFAULT_API_32;
+  const defaultApi = dockerOrigin || DEFAULT_API_BASE;
   const raw = new URLSearchParams(String(search || '')).get('api') || defaultApi;
   let u = null;
   try { u = new URL(raw, defaultApi); } catch (e) { u = null; }
@@ -439,7 +440,6 @@ export function evidenceMetaOf32(rec, pose, now = new Date()) {
 // M5a — lệnh từ backend (WS cmd.*, cùng dạng {event, data}). Giá trị sai bị bỏ qua, không làm dừng vòng chạy.
 //   cmd.scenario {key, params?}: 'none' → dừng; khác → scenarios.start(key, params) (khóa lạ bị từ chối, ví dụ priority-run).
 //   cmd.vms {vms_id, mode, text, lines?}: manual → đặt chữ (tối đa 2 dòng, ≤ 60 ký tự/dòng); auto → trở về hệ thống.
-export const VMS_IDS_32 = Object.freeze(['VMS-01', 'VMS-02', 'VMS-03', 'VMS-04']);
 export const VMS_LINE_MAX_32 = 60;
 export function createCommandRouter32({ scenarios = null, vms = null, log = defaultLog32 } = {}) {
   return function routeCommand32(msg) {

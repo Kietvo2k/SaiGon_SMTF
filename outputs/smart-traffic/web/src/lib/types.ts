@@ -1,12 +1,10 @@
 // Kiểu dữ liệu theo hợp đồng API M6 (đặc tả §4.5, mục "API M6"). Chỉ khai báo trường web thực dùng.
+// Kiểu dùng chung lấy từ catalog sinh ra (shared/gen/catalog.ts).
+import type { PenaltyPolicy, RoleId, ViolationCode } from '../../../../../shared/gen/catalog';
+export type { PenaltyPolicy, RoleId, ViolationCode };
 
-export interface Penalty {
-  vnd_min: number | null;
-  vnd_max: number | null;
-  verified: boolean;
-  source?: string;
-  license_deduction_points?: number | null;
-}
+export type Penalty = Pick<PenaltyPolicy, 'vnd_min' | 'vnd_max' | 'verified'> &
+  Partial<Pick<PenaltyPolicy, 'source' | 'license_deduction_points'>>;
 
 export interface Me {
   id: number;

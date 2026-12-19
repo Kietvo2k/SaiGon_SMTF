@@ -1,0 +1,121 @@
+{
+  "nameSeparator": "×",
+  "clusters": [
+    {
+      "id": "HX-C1",
+      "name": "Ngã tư Hàng Xanh",
+      "offsetS": 0,
+      "junctionIds": ["HX-01", "HX-05"]
+    },
+    {
+      "id": "HX-C2",
+      "name": "Nguyễn Gia Trí × Điện Biên Phủ",
+      "offsetS": 8,
+      "junctionIds": ["HX-02"]
+    },
+    {
+      "id": "HX-C3",
+      "name": "Bạch Đằng × Đinh Bộ Lĩnh",
+      "offsetS": 16,
+      "junctionIds": ["HX-03"]
+    },
+    {
+      "id": "HX-C4",
+      "name": "Bạch Đằng × Xô Viết Nghệ Tĩnh",
+      "offsetS": 24,
+      "junctionIds": ["HX-04"]
+    },
+    {
+      "id": "HX-C5",
+      "name": "Hàng Xanh × Xô Viết Nghệ Tĩnh",
+      "offsetS": 32,
+      "junctionIds": ["HX-06"]
+    }
+  ],
+  "junctions": [
+    {
+      "id": "HX-01",
+      "name": "Cầu vượt Hàng Xanh × Điện Biên Phủ",
+      "shortName": "Ngã tư Hàng Xanh",
+      "prefix": "HX",
+      "osmId": 366390689,
+      "x": -251,
+      "z": -2440,
+      "clusterId": "HX-C1",
+      "cameraIds": ["CAM-HX-001", "CAM-HX-003"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 160.4, "offsetS": 0 }
+    },
+    {
+      "id": "HX-02",
+      "name": "Nguyễn Gia Trí × Điện Biên Phủ",
+      "shortName": "Nguyễn Gia Trí × Điện Biên Phủ",
+      "prefix": "HX",
+      "osmId": 366440827,
+      "x": 395,
+      "z": -2427,
+      "clusterId": "HX-C2",
+      "cameraIds": ["CAM-HX-005", "CAM-HX-006"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 17.6, "offsetS": 8 }
+    },
+    {
+      "id": "HX-03",
+      "name": "Bạch Đằng × Đinh Bộ Lĩnh",
+      "shortName": "Bạch Đằng × Đinh Bộ Lĩnh",
+      "prefix": "HX",
+      "osmId": 10118771782,
+      "x": -232,
+      "z": -2657,
+      "clusterId": "HX-C3",
+      "cameraIds": ["CAM-HX-007", "CAM-HX-008"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 4.3, "offsetS": 16 }
+    },
+    {
+      "id": "HX-04",
+      "name": "Bạch Đằng × Xô Viết Nghệ Tĩnh",
+      "shortName": "Bạch Đằng × Xô Viết Nghệ Tĩnh",
+      "prefix": "HX",
+      "osmId": 12437015526,
+      "x": -11,
+      "z": -2634,
+      "clusterId": "HX-C4",
+      "cameraIds": ["CAM-HX-009"],
+      "hasVms": false,
+      "restrictedLeftTurn": true,
+      "signal": { "groupAxisDeg": 93.4, "offsetS": 24 }
+    },
+    {
+      "id": "HX-05",
+      "name": "Đinh Bộ Lĩnh × Điện Biên Phủ",
+      "shortName": "Ngã tư Hàng Xanh",
+      "prefix": "HX",
+      "osmId": 701671562,
+      "x": -242,
+      "z": -2465,
+      "clusterId": "HX-C1",
+      "cameraIds": ["CAM-HX-010"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 162.9, "offsetS": 0 }
+    },
+    {
+      "id": "HX-06",
+      "name": "Ngã tư Hàng Xanh × Xô Viết Nghệ Tĩnh",
+      "shortName": "Hàng Xanh × Xô Viết Nghệ Tĩnh",
+      "prefix": "HX",
+      "osmId": 1497276515,
+      "x": -14,
+      "z": -2453,
+      "clusterId": "HX-C5",
+      "cameraIds": ["CAM-HX-002", "CAM-HX-004"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 171.4, "offsetS": 32 }
+    }
+  ]
+}

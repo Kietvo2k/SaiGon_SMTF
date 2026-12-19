@@ -1,0 +1,30 @@
+{
+  "task": "M1-CATALOG",
+  "role": "code",
+  "branch": "plan12/m1-catalog",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-catalog",
+  "baseSha": "3f7583637b545496a599c902daab980536dfccc9",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-CATALOG"],
+  "writablePaths": [
+    "shared/",
+    "package.json",
+    "outputs/hcmc-poc/catalog-gen.js",
+    "outputs/hcmc-poc/signal-plan-32.js",
+    "outputs/hcmc-poc/violation-rules-32.js",
+    "outputs/hcmc-poc/station-client-32.js",
+    "outputs/hcmc-poc/scenarios-32.js",
+    "outputs/hcmc-poc/smart-app-32.js",
+    "outputs/hcmc-poc/webgpu-materials-24.html",
+    "outputs/hcmc-poc/webgpu-materials-24.js",
+    "outputs/hcmc-poc/test/",
+    "outputs/smart-traffic/web/src/lib/labels.ts",
+    "outputs/smart-traffic/web/src/lib/types.ts",
+    "outputs/smart-traffic/web/src/entries/officer/",
+    "tasks/M1-CATALOG/"
+  ],
+  "requiredReads": ["docs/agent/PLAN-2026-12.md"],
+  "round": 0,
+  "edgeCase": "Nút không có camera có cameraIds rỗng và camera trỏ junction_id không tồn tại bị chặn; mã STOP-LINE/NO-PRIORITY có nhãn tiếng Việt đầy đủ, mức phạt chưa xác minh ghi verified false.",
+  "firstCheck": "npm run check"
+}

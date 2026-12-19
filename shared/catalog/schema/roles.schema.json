@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smtf.local/catalog/schema/roles.schema.json",
+  "title": "Vai trò và nhãn vai trò",
+  "type": "object",
+  "required": ["roles", "fallbackLabel"],
+  "additionalProperties": false,
+  "properties": {
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z_]*$" },
+          "label": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "fallbackLabel": { "type": "string", "minLength": 1 }
+  }
+}

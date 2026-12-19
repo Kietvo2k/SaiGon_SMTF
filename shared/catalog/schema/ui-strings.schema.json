@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smtf.local/catalog/schema/ui-strings.schema.json",
+  "title": "Chuỗi giao diện dùng chung",
+  "type": "object",
+  "required": [
+    "violationStatusLabels", "complaintKindLabels", "complaintStatusLabels",
+    "evidenceKindLabels", "evidenceKindFallback"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "violationStatusLabels": { "$ref": "#/$defs/labelMap" },
+    "complaintKindLabels": { "$ref": "#/$defs/labelMap" },
+    "complaintStatusLabels": {
+      "type": "object",
+      "required": ["officer", "citizen"],
+      "additionalProperties": false,
+      "properties": {
+        "officer": { "$ref": "#/$defs/labelMap" },
+        "citizen": { "$ref": "#/$defs/labelMap" }
+      }
+    },
+    "evidenceKindLabels": { "$ref": "#/$defs/labelMap" },
+    "evidenceKindFallback": { "type": "string", "minLength": 1 }
+  },
+  "$defs": {
+    "labelMap": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  }
+}

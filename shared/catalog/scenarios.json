@@ -1,0 +1,11 @@
+{
+  "laneBlockJunctionId": "HX-01",
+  "plates": [
+    { "slot": 1, "gen": 0, "plate": "51K-888.88", "vehicle_class": "car" },
+    { "slot": 2, "gen": 0, "plate": "59-X9 999.99", "vehicle_class": "motorbike" },
+    { "slot": 3, "gen": 0, "plate": "51K-111.11", "vehicle_class": "car" },
+    { "slot": 4, "gen": 0, "plate": "59-A1 222.22", "vehicle_class": "motorbike" },
+    { "slot": 5, "gen": 0, "plate": "51G-333.33", "vehicle_class": "car" },
+    { "slot": 6, "gen": 0, "plate": "59-B2 444.44", "vehicle_class": "motorbike" }
+  ]
+}

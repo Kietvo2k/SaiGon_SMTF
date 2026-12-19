@@ -12,6 +12,7 @@ export { createCameraCapture32, installCameraCapture32, projectToCamera32, proje
 // T11 — client trạm: hàng đợi IndexedDB, REST/WS tới backend, HUD A/B/KPI (xem installStation32 cuối file).
 import { createPerception32 } from './violation-perception-32.js?v=32a';
 import { ZONE_SPEC_32 } from './violation-zones-32.js?v=32a';
+import { NODE_MAP_32, CAMERAS_32 } from './catalog-gen.js?v=1';
 import { ALL_CODES_32, restrictedNodeIndices32 } from './violation-rules-32.js?v=32a';
 import { createQueue32, createIndexedDbStore32, createMemoryStore32 } from './station-queue-32.js?v=32a';
 import { createTransport32, startStationLoop32, resolveApiBase32, readStoredToken32, loginStation32 } from './station-client-32.js?v=32a';
@@ -143,9 +144,8 @@ export function smartBehavior32({ graph, nodeMap, cameras = null }) {
 }
 
 export async function prepareSmart32({ graph }) {
-  const res = await fetch('../smart-traffic/backend/app/seed/node_map.json');
-  const nodeMap = await res.json();
-  const cameras = await fetch('../smart-traffic/backend/app/seed/cameras.json').then(r => r.json());
+  const nodeMap = NODE_MAP_32;
+  const cameras = CAMERAS_32;
   return { signalPlan: buildSignalPlan32({ graph, nodeMap }), nodeMap, cameras };
 }
 

@@ -5,6 +5,7 @@ import { violationLabel, violationStatusLabel } from '../../lib/labels';
 import { Pager, pageCount } from '../../components/Pager';
 import { cameraDefault, cameraOptions, CameraOption } from '../../lib/cameras';
 import type { OfficerViolation, Page } from '../../lib/types';
+import { DEFAULT_CAMERA_ID } from '../../../../../../shared/gen/catalog';
 
 type Filter = 'pending' | 'confirmed' | 'notified' | 'disputed' | 'paid' | 'dismissed' | 'all';
 type Action = 'confirm' | 'dismiss' | 'needs-review' | 'notify';
@@ -20,7 +21,7 @@ const FILTERS: [Filter, string][] = [
 ];
 const PAGE_SIZE = 50;
 const PENDING_LIMIT = 100;   // "Chờ xử lý" gộp hai trạng thái, mỗi trạng thái lấy tối đa 100 mục
-export const CAMERA_ID = 'CAM-HX-001';
+export const CAMERA_ID = DEFAULT_CAMERA_ID;
 
 interface Props {
   api: Api;

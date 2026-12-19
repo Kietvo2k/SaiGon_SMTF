@@ -1,0 +1,35 @@
+{
+  "violationStatusLabels": {
+    "new": "Mới ghi nhận",
+    "needs_review": "Cần xác minh",
+    "confirmed": "Đã xác nhận",
+    "notified": "Đã thông báo",
+    "paid": "Đã nộp phạt",
+    "disputed": "Đang khiếu nại",
+    "dismissed": "Đã gỡ"
+  },
+  "complaintKindLabels": {
+    "priority_vehicle": "Xe được ưu tiên đi trước",
+    "wrong_plate": "Sai biển số, không phải xe của tôi",
+    "other": "Lý do khác",
+    "auto_1pct": "Hệ thống tự động ghi nhận (1%)"
+  },
+  "complaintStatusLabels": {
+    "officer": {
+      "open": "Chờ xử lý",
+      "resolved": "Đã gỡ vi phạm",
+      "rejected": "Đã giữ vi phạm"
+    },
+    "citizen": {
+      "open": "Đang chờ cán bộ xử lý",
+      "resolved": "Được chấp nhận, vi phạm đã được gỡ",
+      "rejected": "Chưa được chấp nhận, vi phạm vẫn có hiệu lực"
+    }
+  },
+  "evidenceKindLabels": {
+    "before": "Trước khi vượt vạch",
+    "after": "Sau khi vượt vạch",
+    "plate_crop": "Ảnh biển số"
+  },
+  "evidenceKindFallback": "Bằng chứng"
+}

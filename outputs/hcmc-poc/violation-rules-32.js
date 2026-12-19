@@ -6,6 +6,26 @@
 //     (wrong-way-32.js), không thuộc mô hình làn; perception ghi khi nó nằm trong khung camera.
 //   - RED-LIGHT: xe "chủ động vượt" theo chu kỳ đèn (spec §7.2), sim cho đi tiếp khi đèn vừa đỏ (0–3 s).
 // Tỉ lệ (M5b-1b): đo trên 8 phút sim cao điểm ×10 để RED-LIGHT và LANE nổi bật; NO-HELMET/OVERLOAD/PHONE ít hơn.
+// Danh sách mã, nhãn, nút cấm rẽ và bảng phạt lấy từ shared/catalog qua catalog-gen.js (sinh tự động).
+import {
+  VIOLATION_AGENT_CODES as AGENT_CODES_32,
+  VIOLATION_BEHAVIOR_CODES as BEHAVIOR_CODES_32,
+  VIOLATION_CODES as ALL_CODES_32,
+  VIOLATION_LABELS as CODE_LABEL_32,
+  VIOLATION_TRAIT_CODES as TRAIT_CODES_32,
+  RESTRICTED_NODE_IDS as RESTRICTED_NODE_IDS_32,
+  PENALTY_RULES,
+  PENALTY_UNVERIFIED,
+} from './catalog-gen.js?v=1';
+export {
+  AGENT_CODES_32,
+  BEHAVIOR_CODES_32,
+  ALL_CODES_32,
+  CODE_LABEL_32,
+  TRAIT_CODES_32,
+  RESTRICTED_NODE_IDS_32,
+};
+
 export const VIOLATION_RULES_32_VERSION = 'violation-rules-32b';
 
 export const RED_RATE_32 = 0.8;             // xác suất chủ động vượt đỏ trong một chu kỳ (spec §7.2)
@@ -16,29 +36,10 @@ export const PARK_S_32 = 70;                // s xe đỗ sai trong sim (> 60 s 
 export const PARK_STILL_S_32 = 60;          // s đứng yên tối thiểu để ghi PARK
 export const LEFT_TURN_RAD_32 = 0.6;        // rad: góc rẽ tối thiểu để tính là rẽ trái (sim: turn < 0 = trái)
 export const WRONG_TURN_BOOST_32 = 60;      // trọng số rẽ trái của xe vi phạm tại nút cấm
-// Nút có biển cấm rẽ trái (đánh dấu trong dữ liệu, theo node_id của node_map.json). HX-04 có lối rẽ trái và lối đi thẳng
-// nên xe thường vẫn có đường đi. Camera registry hiện tại (HX-01, HX-06) không nhìn thấy lối rẽ trái nào: lỗi này chưa có ảnh 3D.
-export const RESTRICTED_NODE_IDS_32 = Object.freeze(['HX-04']);
-
-export const BEHAVIOR_CODES_32 = Object.freeze(['LANE', 'SPEED', 'PARK', 'WRONG-TURN']);
-export const TRAIT_CODES_32 = Object.freeze(['NO-HELMET', 'OVERLOAD', 'PHONE', 'NO-SEATBELT']);
-export const AGENT_CODES_32 = Object.freeze(['WRONG-WAY']);
-export const ALL_CODES_32 = Object.freeze(['RED-LIGHT', ...AGENT_CODES_32, ...BEHAVIOR_CODES_32, ...TRAIT_CODES_32]);
-// Chỉ số mã hành vi trong mảng sim (0 = không vi phạm).
-export const BEHAVIOR_IDX_32 = Object.freeze({ LANE: 1, SPEED: 2, PARK: 3, 'WRONG-TURN': 4 });
-
-export const CODE_LABEL_32 = Object.freeze({
-  'RED-LIGHT': 'Không chấp hành hiệu lệnh của đèn tín hiệu giao thông',
-  'WRONG-WAY': 'Đi ngược chiều đường một chiều',
-  LANE: 'Đi không đúng phần đường, làn đường',
-  SPEED: 'Chạy quá tốc độ quy định',
-  PARK: 'Dừng, đỗ xe trái quy định',
-  'WRONG-TURN': 'Rẽ, quay đầu nơi có biển cấm',
-  'NO-HELMET': 'Không đội mũ bảo hiểm khi điều khiển xe máy',
-  OVERLOAD: 'Chở quá số người quy định',
-  PHONE: 'Sử dụng điện thoại khi đang lái xe',
-  'NO-SEATBELT': 'Không thắt dây đai an toàn khi lái xe'
-});
+// Nút có biển cấm rẽ trái lấy theo trường restrictedLeftTurn của catalog (HX-04). Camera registry hiện tại
+// (HX-01, HX-06) không nhìn thấy lối rẽ trái nào: lỗi này chưa có ảnh 3D.
+// Chỉ số mã hành vi trong mảng sim (0 = không vi phạm), theo đúng thứ tự nhóm behavior trong catalog.
+export const BEHAVIOR_IDX_32 = Object.freeze(Object.fromEntries(BEHAVIOR_CODES_32.map((code, i) => [code, i + 1])));
 
 // Hàm băm 32 bit (cùng công thức hashU32 của sim, sao chép để tránh vòng import).
 export const hash32_32 = n => {
@@ -72,49 +73,35 @@ export function redViolatorOf32(slot, cycleId, seed) {
   return hash32_32((seed ^ Math.imul(slot, 0x9e3779b1) ^ Math.imul(cycleId + 1, 0x85ebca77) ^ 0x7e11) >>> 0) / 4294967296 < RED_RATE_32;
 }
 
-// Phạt theo NĐ 168/2024/NĐ-CP (bảng mục 13 của spec). verified=false → backend/web hiện "cần xác minh", không hiện số tiền.
+// Phạt theo NĐ 168/2024/NĐ-CP (bảng mục 13 của spec), số tiền/điểm/nguồn đọc từ shared/catalog/penalties.json.
+// verified=false → backend/web hiện "cần xác minh", không hiện số tiền.
 // excessKmh: vượt bao nhiêu km/h (chỉ dùng cho SPEED).
-export function penaltyOf32(code, vehicleClass, excessKmh = 0) {
-  const car = vehicleClass !== 'motorbike';
-  const P = (vnd_min, vnd_max, license_deduction_points, source, verified = true) =>
-    ({ vnd_min, vnd_max, license_deduction_points, source, verified });
-  const UNVERIFIED = 'chưa đối chiếu điều, khoản, điểm (cần xác minh)';
-  switch (code) {
-    case 'RED-LIGHT':
-      return car ? P(18e6, 20e6, 4, 'NĐ 168/2024 · Điều 6 · khoản 9 · điểm b')
-        : P(4e6, 6e6, 4, 'NĐ 168/2024 · Điều 7 · khoản 7 · điểm c');
-    case 'WRONG-WAY':
-      return car ? P(18e6, 20e6, 4, 'NĐ 168/2024 · Điều 6 · khoản 9 · điểm d')
-        : P(4e6, 6e6, 2, 'NĐ 168/2024 · Điều 7 · khoản 7 · điểm a; khoản 13 · điểm a');
-    case 'LANE':
-      return car ? P(null, null, null, UNVERIFIED, false) : P(6e5, 8e5, 0, 'NĐ 168/2024 · Điều 7 · khoản 3 · điểm d');
-    case 'SPEED':
-      if (!car) {
-        if (excessKmh > 20) return P(6e6, 8e6, null, 'NĐ 168/2024 · Điều 7 · khoản 8 · điểm a', false);
-        return P(8e5, 1e6, null, 'NĐ 168/2024 · Điều 7 · khoản 4 · điểm a', false);
-      }
-      if (excessKmh > 35) return P(12e6, 14e6, 6, 'NĐ 168/2024 · Điều 6 · khoản 7 · điểm a');
-      if (excessKmh > 20) return P(6e6, 8e6, 4, 'NĐ 168/2024 · Điều 6 · khoản 6 · điểm a');
-      if (excessKmh >= 10) return P(4e6, 6e6, 2, 'NĐ 168/2024 · Điều 6 · khoản 5 · điểm đ');
-      return P(8e5, 1e6, 0, 'NĐ 168/2024 · Điều 6 · khoản 3 · điểm a');
-    case 'PARK':
-      return car ? P(4e6, 6e6, 2, 'NĐ 168/2024 · Điều 6 · khoản 5 · điểm k')
-        : P(4e5, 6e5, null, 'NĐ 168/2024 · Điều 7 · khoản 3 (chưa chốt điểm)', false);
-    case 'WRONG-TURN':
-      return car ? P(2e6, 3e6, 2, 'NĐ 168/2024 · Điều 6 · khoản 4 · điểm i, điểm k')
-        : P(2e5, 4e5, 0, 'NĐ 168/2024 · Điều 7 · khoản 1 · điểm k');
-    case 'NO-HELMET':
-      return P(4e5, 6e5, 0, 'NĐ 168/2024 · Điều 7 · khoản 2 · điểm h, điểm i');
-    case 'OVERLOAD':
-      return P(null, null, null, UNVERIFIED, false);
-    case 'PHONE':
-      return car ? P(4e6, 6e6, 4, 'NĐ 168/2024 · Điều 6 · khoản 5 · điểm h; khoản 16 · điểm b')
-        : P(8e5, 1e6, 4, 'NĐ 168/2024 · Điều 7 · khoản 4 · điểm đ; khoản 13 · điểm b');
-    case 'NO-SEATBELT':
-      return P(8e5, 1e6, 0, 'NĐ 168/2024 · Điều 6 · khoản 3 · điểm k');
-    default:
-      return P(null, null, null, UNVERIFIED, false);
+function penaltyRuleOf32(rule, excessKmh) {
+  if (!rule) return null;
+  if (!rule.tiers) return rule;
+  if (!Number.isFinite(excessKmh)) return null;
+  for (const tier of rule.tiers) {
+    if (tier.min_excess_kmh === null) return tier;
+    if (tier.exclusive ? excessKmh > tier.min_excess_kmh : excessKmh >= tier.min_excess_kmh) return tier;
   }
+  return null;
+}
+
+function plainPenaltyOf32(rule) {
+  return {
+    vnd_min: rule.vnd_min,
+    vnd_max: rule.vnd_max,
+    license_deduction_points: rule.license_deduction_points,
+    source: rule.source,
+    verified: rule.verified,
+  };
+}
+
+export function penaltyOf32(code, vehicleClass, excessKmh = 0) {
+  const group = vehicleClass === 'motorbike' ? 'motorbike' : 'car';
+  const byClass = PENALTY_RULES[code];
+  const chosen = penaltyRuleOf32(byClass && byClass[group], excessKmh) || PENALTY_UNVERIFIED;
+  return plainPenaltyOf32(chosen);
 }
 
 // Chỉ số nút (chỉ số trong G.nodes) của các nút cấm rẽ trái, từ node_id ↔ osm_id của node_map.

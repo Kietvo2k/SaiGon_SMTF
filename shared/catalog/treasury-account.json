@@ -1,0 +1,10 @@
+{
+  "beneficiaryName": "Trung tâm Xử phạt Giao thông Mẫu",
+  "accountHolder": "TRUNG TAM XU PHAT GIAO THONG MAU",
+  "bankName": "Ngân hàng Mẫu",
+  "bankBin": "000000",
+  "accountNumber": "0000000001",
+  "currency": "VND",
+  "isSample": true,
+  "note": "Tài khoản mẫu dùng cho mã QR cục bộ, không phải tài khoản thật."
+}
