@@ -1,0 +1,27 @@
+{
+  "task": "M1-RULES",
+  "role": "code",
+  "branch": "plan12/m1-rules",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-rules",
+  "baseSha": "51c62983f73e1c11c65e79910b5f43f73b1c020d",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-RULES"],
+  "writablePaths": [
+    "shared/rules/",
+    "shared/test/",
+    "shared/catalog/",
+    "shared/scripts/",
+    "shared/gen/",
+    "package.json",
+    "outputs/hcmc-poc/violation-rules-32.js",
+    "outputs/hcmc-poc/violation-perception-32.js",
+    "outputs/hcmc-poc/plate-gen.js",
+    "outputs/hcmc-poc/penalty-gen.js",
+    "outputs/hcmc-poc/catalog-gen.js",
+    "tasks/M1-RULES/"
+  ],
+  "requiredReads": ["docs/agent/PLAN-2026-12.md"],
+  "round": 0,
+  "edgeCase": "Chuyển trạng thái sai vai trò bị từ chối (công dân không xác nhận được), nộp phạt bị từ chối khi chưa notified, cancelled hoàn điểm đúng một lần, tổng điểm GPLX còn lại không bao giờ âm dưới 0/12.",
+  "firstCheck": "npm run check"
+}

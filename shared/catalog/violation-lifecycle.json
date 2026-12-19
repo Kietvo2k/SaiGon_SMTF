@@ -1,0 +1,70 @@
+{
+  "initialState": "needs_review",
+  "licensePointsMax": 12,
+  "states": [
+    { "id": "needs_review", "terminal": false, "pointsDeducted": false, "paymentAllowed": false },
+    { "id": "confirmed", "terminal": false, "pointsDeducted": true, "paymentAllowed": false },
+    { "id": "notified", "terminal": false, "pointsDeducted": true, "paymentAllowed": true },
+    { "id": "paid", "terminal": true, "pointsDeducted": true, "paymentAllowed": false },
+    { "id": "appealed", "terminal": false, "pointsDeducted": true, "paymentAllowed": false },
+    { "id": "upheld", "terminal": false, "pointsDeducted": true, "paymentAllowed": false },
+    { "id": "cancelled", "terminal": true, "pointsDeducted": false, "paymentAllowed": false },
+    { "id": "dismissed", "terminal": true, "pointsDeducted": false, "paymentAllowed": false }
+  ],
+  "transitions": [
+    {
+      "from": "needs_review",
+      "to": "confirmed",
+      "roles": ["officer", "commander", "admin", "system"],
+      "effects": ["deduct_points"]
+    },
+    {
+      "from": "needs_review",
+      "to": "dismissed",
+      "roles": ["officer", "commander", "admin"],
+      "effects": []
+    },
+    {
+      "from": "confirmed",
+      "to": "notified",
+      "roles": ["officer", "commander", "admin", "system"],
+      "effects": ["allow_payment"]
+    },
+    {
+      "from": "confirmed",
+      "to": "dismissed",
+      "roles": ["officer", "commander", "admin"],
+      "effects": ["refund_points"]
+    },
+    {
+      "from": "notified",
+      "to": "paid",
+      "roles": ["citizen"],
+      "effects": []
+    },
+    {
+      "from": "notified",
+      "to": "appealed",
+      "roles": ["citizen", "system"],
+      "effects": []
+    },
+    {
+      "from": "appealed",
+      "to": "upheld",
+      "roles": ["officer", "commander", "admin"],
+      "effects": []
+    },
+    {
+      "from": "appealed",
+      "to": "cancelled",
+      "roles": ["officer", "commander", "admin"],
+      "effects": ["refund_points"]
+    },
+    {
+      "from": "upheld",
+      "to": "notified",
+      "roles": ["officer", "commander", "admin", "system"],
+      "effects": ["allow_payment"]
+    }
+  ]
+}

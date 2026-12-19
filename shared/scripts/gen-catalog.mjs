@@ -13,7 +13,7 @@ const SCHEMA_DIR = join(CATALOG_DIR, 'schema');
 const DEFAULT_TS_OUT = join(ROOT, 'shared', 'gen', 'catalog.ts');
 const DEFAULT_JS_OUT = join(ROOT, 'outputs', 'hcmc-poc', 'catalog-gen.js');
 const HEADER = '// TỆP SINH TỰ ĐỘNG — sửa shared/catalog rồi chạy npm run gen:catalog';
-const FILES = ['version', 'junctions', 'cameras', 'violations', 'penalties', 'vms', 'roles', 'ui-strings', 'scenarios', 'treasury-account', 'endpoints'];
+const FILES = ['version', 'junctions', 'cameras', 'violations', 'penalties', 'vms', 'roles', 'ui-strings', 'scenarios', 'treasury-account', 'endpoints', 'violation-lifecycle'];
 
 function readJson(file, label) {
   let text;
@@ -116,6 +116,53 @@ function checkInvariants(c) {  const errors = [];
     errors.push(`scenarios.laneBlockJunctionId trỏ nút không có: ${c.scenarios.laneBlockJunctionId}`);
   }
   if (c['treasury-account']?.isSample !== true) errors.push('tài khoản kho bạc phải là mẫu (isSample=true)');
+
+  const lifecycle = c['violation-lifecycle'];
+  if (lifecycle) {
+    const roleIds = new Set(c.roles.roles.map(r => r.id));
+    const stateById = new Map();
+    for (const state of lifecycle.states) {
+      if (stateById.has(state.id)) errors.push(`trạng thái vòng đời trùng: ${state.id}`);
+      stateById.set(state.id, state);
+    }
+    const initial = stateById.get(lifecycle.initialState);
+    if (!initial) errors.push(`vòng đời: initialState không có trong states: ${lifecycle.initialState}`);
+    else if (initial.terminal) errors.push(`vòng đời: initialState ${lifecycle.initialState} không được là trạng thái cuối`);
+    if (!Number.isInteger(lifecycle.licensePointsMax) || lifecycle.licensePointsMax < 1) {
+      errors.push('vòng đời: licensePointsMax phải là số nguyên dương');
+    }
+    const seenEdges = new Set();
+    const outgoing = new Map(lifecycle.states.map(s => [s.id, 0]));
+    const effectTypes = new Set(['deduct_points', 'refund_points', 'allow_payment']);
+    for (const t of lifecycle.transitions) {
+      const from = stateById.get(t.from);
+      const to = stateById.get(t.to);
+      if (!from) errors.push(`vòng đời: cạnh từ trạng thái lạ: ${t.from}`);
+      if (!to) errors.push(`vòng đời: cạnh tới trạng thái lạ: ${t.to}`);
+      const edge = `${t.from}|${t.to}`;
+      if (seenEdges.has(edge)) errors.push(`vòng đời: cạnh trùng: ${edge}`);
+      seenEdges.add(edge);
+      if (from && from.terminal) errors.push(`vòng đời: trạng thái cuối ${t.from} không được có cạnh ra`);
+      if (from) outgoing.set(t.from, (outgoing.get(t.from) ?? 0) + 1);
+      for (const role of t.roles) if (!roleIds.has(role)) errors.push(`vòng đời: cạnh ${edge} dùng vai trò lạ: ${role}`);
+      const effects = new Set(t.effects);
+      for (const effect of effects) if (!effectTypes.has(effect)) errors.push(`vòng đời: cạnh ${edge} có hiệu ứng lạ: ${effect}`);
+      if (from && to) {
+        const deltaPoints = to.pointsDeducted && !from.pointsDeducted ? 'deduct_points'
+          : from.pointsDeducted && !to.pointsDeducted ? 'refund_points' : null;
+        if (deltaPoints === 'deduct_points' && !effects.has('deduct_points')) errors.push(`vòng đời: cạnh ${edge} thiếu hiệu ứng deduct_points`);
+        if (deltaPoints === 'refund_points' && !effects.has('refund_points')) errors.push(`vòng đời: cạnh ${edge} thiếu hiệu ứng refund_points`);
+        if (deltaPoints !== 'deduct_points' && effects.has('deduct_points')) errors.push(`vòng đời: cạnh ${edge} thừa hiệu ứng deduct_points`);
+        if (deltaPoints !== 'refund_points' && effects.has('refund_points')) errors.push(`vòng đời: cạnh ${edge} thừa hiệu ứng refund_points`);
+        const opensPayment = to.paymentAllowed && !from.paymentAllowed;
+        if (opensPayment !== effects.has('allow_payment')) errors.push(`vòng đời: cạnh ${edge} lệch hiệu ứng allow_payment`);
+        if (from.paymentAllowed && to.paymentAllowed) errors.push(`vòng đời: cạnh ${edge} giữ nguyên paymentAllowed`);
+      }
+    }
+    for (const state of lifecycle.states) {
+      if (!state.terminal && outgoing.get(state.id) === 0) errors.push(`vòng đời: trạng thái ${state.id} không có cạnh ra nhưng chưa terminal`);
+    }
+  }
   return errors;
 }
 
@@ -186,6 +233,7 @@ function buildModel(c) {
     TREASURY_ACCOUNT: c['treasury-account'],
     DEFAULT_API_BASE: c.endpoints.apiBase,
     DEFAULT_CAMERA_ID: cameras.length ? cameras[0].camera_id : null,
+    VIOLATION_LIFECYCLE: c['violation-lifecycle'],
   };
 }
 
@@ -292,6 +340,29 @@ function generateTs(model) {
     '  note: string;',
     '}',
     '',
+    'export type LifecycleEffect = "deduct_points" | "refund_points" | "allow_payment";',
+    '',
+    'export interface ViolationLifecycleState {',
+    '  id: string;',
+    '  terminal: boolean;',
+    '  pointsDeducted: boolean;',
+    '  paymentAllowed: boolean;',
+    '}',
+    '',
+    'export interface ViolationLifecycleTransition {',
+    '  from: string;',
+    '  to: string;',
+    '  roles: RoleId[];',
+    '  effects: LifecycleEffect[];',
+    '}',
+    '',
+    'export interface ViolationLifecycle {',
+    '  initialState: string;',
+    '  licensePointsMax: number;',
+    '  states: ViolationLifecycleState[];',
+    '  transitions: ViolationLifecycleTransition[];',
+    '}',
+    '',
     'export const CATALOG_VERSION: number = ' + model.CATALOG_VERSION + ';',
     'export const CATALOG_UPDATED_AT: string = ' + JSON.stringify(model.CATALOG_UPDATED_AT) + ';',
     'export const JUNCTION_NAME_SEPARATOR: string = ' + JSON.stringify(model.JUNCTION_NAME_SEPARATOR) + ';',
@@ -326,6 +397,7 @@ function generateTs(model) {
     'export const TREASURY_ACCOUNT: TreasuryAccount = ' + literal(model.TREASURY_ACCOUNT) + ';',
     'export const DEFAULT_API_BASE: string = ' + JSON.stringify(model.DEFAULT_API_BASE) + ';',
     'export const DEFAULT_CAMERA_ID: string = ' + JSON.stringify(model.DEFAULT_CAMERA_ID) + ';',
+    'export const VIOLATION_LIFECYCLE: ViolationLifecycle = ' + literal(model.VIOLATION_LIFECYCLE) + ';',
     '',
   ];
   return lines.join('\n');
@@ -381,6 +453,7 @@ function generateJs(model) {
     'export const TREASURY_ACCOUNT = __freeze(' + literal(model.TREASURY_ACCOUNT) + ');',
     'export const DEFAULT_API_BASE = ' + JSON.stringify(model.DEFAULT_API_BASE) + ';',
     'export const DEFAULT_CAMERA_ID = ' + JSON.stringify(model.DEFAULT_CAMERA_ID) + ';',
+    'export const VIOLATION_LIFECYCLE = __freeze(' + literal(model.VIOLATION_LIFECYCLE) + ');',
     '',
   ];
   return lines.join('\n');

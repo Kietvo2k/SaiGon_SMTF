@@ -7,7 +7,7 @@ import { validateSchema } from '../scripts/schema-validator.mjs';
 import { validateCatalogRelations } from '../scripts/gen-catalog.mjs';
 
 const DIR = fileURLToPath(new URL('../catalog/', import.meta.url));
-const NAMES = ['version', 'junctions', 'cameras', 'violations', 'penalties', 'vms', 'roles', 'ui-strings', 'scenarios', 'treasury-account', 'endpoints'];
+const NAMES = ['version', 'junctions', 'cameras', 'violations', 'penalties', 'vms', 'roles', 'ui-strings', 'scenarios', 'treasury-account', 'endpoints', 'violation-lifecycle'];
 const read = (name, ext) => JSON.parse(readFileSync(join(DIR, `${name}.${ext}`), 'utf8'));
 const catalog = Object.fromEntries(NAMES.map(name => [name, read(name, 'json')]));
 const uniq = values => new Set(values).size === values.length;
