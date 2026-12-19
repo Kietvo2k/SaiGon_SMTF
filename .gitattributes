@@ -8,3 +8,5 @@ outputs/hcmc-poc/research/vibecode-16/source-snapshots/** -text
 research/hcmc-flood-digital-twin/refinery/hcmc-flood-sources/snapshots/** -text
 Proj_SmartTraffic/**/*.pt filter=lfs diff=lfs merge=lfs -text
 Proj_SmartTraffic/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
+# Dữ liệu sinh có SHA trong manifest: giữ nguyên byte, không đổi xuống dòng.
+outputs/hcmc-poc/data/bac/** -text

@@ -226,7 +226,7 @@
   </script>
   <script>window.addEventListener('error',event=>{console.error('CITY24_ERROR',event.message,event.filename,event.lineno,event.colno);const text=document.getElementById('loaderText');if(text)text.textContent=`Lỗi dựng cảnh · ${event.message} · dòng ${event.lineno||'?'}`;});</script>
   <script type="module">
-    await import("./catalog-gen.js?v=1");
+    import './catalog-gen.js?v=1';
     if(new URLSearchParams(location.search).get('app')==='smart'){
       try{
         const {startBacAssets32}=await import('./asset-loader-32.js?v=32a');
