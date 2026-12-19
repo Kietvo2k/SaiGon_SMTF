@@ -286,7 +286,8 @@ export function installStation32(app, { cameras = [], nodeMap = [], search = (ty
   });
   hud = installHud32(app, { transport });
   transport.start();
-  // streamAll: gửi khung luân phiên MỌI camera (~15 khung/phút/camera) để web công an xem được 10 camera.
+  // streamAll: gửi khung luân phiên MỌI camera (1 khung / 5 s / camera) qua hàng đợi chụp chung;
+  // camera đang mở xem 2 fps, camera khác không chụp mỗi giây.
   const loop = startStationLoop32(app, { perception, capture, transport, cameras, streamAll: true });
   transport.dispose = () => { loop.stop(); transport.stop(); };
   app.registerSmartModule32('perception', perception);

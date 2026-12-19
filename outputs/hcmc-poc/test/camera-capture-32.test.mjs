@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { projectToCamera32, projectToPixel32, createCameraCapture32, CAPTURE_32_VERSION, readbackFlip32, rowBandStats32, skyAboveRoad32, pickCaptureHeads32, ORIENTATION_BAND, VEHICLE_Y_32 } from '../camera-capture-32.js?v=32a';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { projectToCamera32, projectToPixel32, createCameraCapture32, CAPTURE_32_VERSION, readbackFlip32, rowBandStats32, skyAboveRoad32, pickCaptureHeads32, ORIENTATION_BAND, VEHICLE_Y_32, createCaptureScheduler32, STATION_FRAME_MS_32 } from '../camera-capture-32.js?v=32a';
 
 const cam = { camera_id: 'CAM-HX-001', x: -231, z: -2422, height_m: 8, yaw_deg: 222, pitch_deg: -12, fov_deg: 60, range_m: 60 };
 
@@ -38,7 +40,7 @@ function stubEnv() {
   const doc = { createElement: () => ({
     width: 0, height: 0,
     getContext: () => ({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {}, drawImage(...a) { cropDraws.push(a); } }),
-    toDataURL: t => `data:${t || 'image/jpeg'};base64,STUB`
+    toBlob: (cb, type) => cb(new Blob(['STUB'], { type: type || 'image/jpeg' }))
   }) };
   return { THREE, renderer, scene, doc, readCalls, cropDraws };
 }
@@ -51,7 +53,10 @@ test('captureFrame/captureEvidence: gọi readRenderTargetPixelsAsync đúng ch�
     const capture = createCameraCapture32({ renderer: env.renderer, scene: env.scene, THREE: env.THREE, cameras: [cam] });
     assert.deepEqual(capture.cameraIds(), ['CAM-HX-001']);
     const frame = await capture.captureFrame('CAM-HX-001');
-    assert.match(frame.jpeg, /^data:image\/jpeg/);
+    assert.ok(frame.blob instanceof Blob, 'khung là Blob JPEG');
+    assert.equal(frame.blob.type, 'image/jpeg');
+    assert.match(String(frame.url), /^blob:/, 'khung có object URL');
+    assert.equal(frame.jpeg, undefined, 'không còn data URL');
     assert.equal(frame.w, 1280); assert.equal(frame.h, 720);
     assert.equal(capture.latestFrame('CAM-HX-001').seq, 1);
     assert.equal(env.readCalls.length, 1);
@@ -62,6 +67,9 @@ test('captureFrame/captureEvidence: gọi readRenderTargetPixelsAsync đúng ch�
     assert.equal(ev.before.kind, 'before');
     assert.equal(ev.after.kind, 'after');
     assert.equal(ev.plate_crop.kind, 'plate_crop');
+    assert.ok(ev.after.blob instanceof Blob, 'bằng chứng sau là Blob');
+    assert.match(ev.after.jpeg, /^data:image\/jpeg;base64,/, 'bằng chứng vẫn có chuỗi data URL cho transport');
+    assert.match(ev.plate_crop.jpeg, /^data:image\/jpeg;base64,/);
     assert.equal(ev.plate_crop.w, 320); assert.equal(ev.plate_crop.h, 120);
     const { px } = projectToPixel32(-251, -2440, cam, 1280, 720);
     assert.equal(ev.px, Math.round(px));
@@ -126,7 +134,7 @@ function frameEnv(backend, buf) {
   env.doc.createElement = () => ({
     width: 0, height: 0,
     getContext: () => ({ createImageData: (a, b) => ({ data: new Uint8ClampedArray(a * b * 4) }), putImageData(img) { put.push(img); }, drawImage() { } }),
-    toDataURL: () => 'data:image/jpeg;base64,STUB'
+    toBlob: (cb, type) => cb(new Blob(['STUB'], { type: type || 'image/jpeg' }))
   });
   return { env, put };
 }
@@ -259,4 +267,120 @@ test('camera chụp chỉ đọc layer 0 (helper không render vào ảnh)', () 
   };
   const capture = createCameraCapture32({ renderer: { setRenderTarget() {}, render() {} }, scene: { traverse() {} }, THREE, cameras: [cam] });
   assert.equal(capture.rigOf(cam.camera_id).camera.layers.mask, 1, 'chỉ layer 0');
+});
+
+
+// --- M2-CAPTURE: bộ lập lịch chụp theo nhu cầu (đồng hồ giả) ---
+
+function simulateScheduler({ seconds = 60, cameraCount = 10, tickMs = 1000 / 60, viewer = null, hidden = false, fps = null, stationPeriodMs = STATION_FRAME_MS_32 } = {}) {
+  const ids = Array.from({ length: cameraCount }, (_, i) => `CAM-${String(i + 1).padStart(3, '0')}`);
+  const sched = createCaptureScheduler32({ cameras: ids, stationPeriodMs });
+  sched.start(0);
+  if (viewer) sched.setViewer(viewer.id, true, viewer.fps, 0);
+  const frames = Math.round(seconds * 1000 / tickMs);
+  const hitsByFrame = [];
+  const byCamera = {};
+  let total = 0;
+  for (let f = 0; f < frames; f++) {
+    const now = f * tickMs;
+    const id = sched.next(now, f, { hidden, fps });
+    const again = sched.next(now, f, { hidden, fps });   // cùng khung render: không được chụp lần hai
+    assert.equal(again, null, `khung ${f} chỉ tối đa một lần chụp`);
+    if (!id) continue;
+    total++;
+    byCamera[id] = (byCamera[id] || 0) + 1;
+    hitsByFrame.push(f);
+  }
+  for (let i = 1; i < hitsByFrame.length; i++) assert.ok(hitsByFrame[i] > hitsByFrame[i - 1], 'mỗi khung tối đa một lần chụp');
+  return { total, byCamera, hitsByFrame, sched };
+}
+
+test('scheduler: 60 s, 10 camera, không ai xem → ~120 lần chụp (±10 %), trải đều, không 2 lần một khung', () => {
+  const r = simulateScheduler({ seconds: 60, cameraCount: 10 });
+  const expected = 10 * (60 / 5);   // 120
+  assert.ok(r.total >= expected * 0.9 && r.total <= expected * 1.1, `tổng ${r.total} phải trong ±10 % của ${expected}`);
+  assert.equal(r.total, 120);
+  for (let i = 0; i < 10; i++) {
+    const id = `CAM-${String(i + 1).padStart(3, '0')}`;
+    assert.equal(r.byCamera[id], 12, `${id} đúng 12 khung/60 s`);
+  }
+  assert.equal(new Set(r.hitsByFrame).size, r.hitsByFrame.length);
+});
+
+test('scheduler: 1 camera đang xem 2 fps → cộng thêm ~120 lần chụp trong 60 s', () => {
+  const base = simulateScheduler({ seconds: 60, cameraCount: 10 });
+  const viewed = simulateScheduler({ seconds: 60, cameraCount: 10, viewer: { id: 'CAM-001', fps: 2 } });
+  const extra = viewed.total - base.total;
+  assert.ok(extra >= 120 * 0.9 && extra <= 120 * 1.1, `phần cộng thêm ${extra} phải trong ±10 % của 120`);
+  assert.equal(extra, 120);
+  assert.equal(viewed.byCamera['CAM-001'], base.byCamera['CAM-001'] + 120);
+});
+
+test('scheduler: nhiều camera cùng đến hạn vẫn tối đa 1 lần chụp mỗi khung render', () => {
+  // Chu kỳ trạm nhỏ (100 ms) với 10 camera: 10 khe 10 ms < 16,7 ms nên có lúc nhiều camera đến hạn trong một khung.
+  const r = simulateScheduler({ seconds: 2, cameraCount: 10, tickMs: 1000 / 60, stationPeriodMs: 100 });
+  assert.ok(r.total > 0);
+  assert.equal(r.total, r.hitsByFrame.length, 'mỗi lần chụp một khung riêng');
+  assert.ok(r.total <= Math.round(2 * 1000 / (1000 / 60)), 'không vượt số khung render');
+});
+
+test('scheduler: tab ẩn chỉ còn lịch trạm và nhịp giảm ×4; camera đang xem không chụp khi ẩn', () => {
+  const visible = simulateScheduler({ seconds: 60, cameraCount: 10 });
+  const hidden = simulateScheduler({ seconds: 60, cameraCount: 10, hidden: true });
+  const hiddenViewed = simulateScheduler({ seconds: 60, cameraCount: 10, hidden: true, viewer: { id: 'CAM-001', fps: 2 } });
+  assert.ok(hidden.total <= Math.ceil(visible.total / 4) + 2, `ẩn ${hidden.total} phải giảm ~4 lần so với ${visible.total}`);
+  assert.ok(hidden.total >= Math.floor(visible.total / 4) - 2, `ẩn ${hidden.total} không giảm quá 4 lần`);
+  assert.equal(hiddenViewed.total, hidden.total, 'ẩn thì camera đang xem không tạo thêm lượt chụp');
+});
+
+test('scheduler: FPS tụt dưới ngưỡng thì giãn lịch; preset xem kẹp trong 2–5 fps', () => {
+  const normal = simulateScheduler({ seconds: 60, cameraCount: 10 });
+  const low = simulateScheduler({ seconds: 60, cameraCount: 10, fps: 12 });   // < 24 → giãn ×2
+  assert.ok(low.total < normal.total * 0.75, `FPS thấp phải giãn lịch (${low.total} < ${normal.total})`);
+  const sched = createCaptureScheduler32({ cameras: ['CAM-A', 'CAM-B'] });
+  sched.start(0);
+  sched.setViewer('CAM-A', true, 1, 0);    // dưới 2 → kẹp 2
+  sched.setViewer('CAM-B', true, 9, 0);    // trên 5 → kẹp 5
+  let a = 0, b = 0;
+  for (let f = 0; f < 1000; f++) {   // 10 s, nhịp 10 ms
+    const id = sched.next(f * 10, f);
+    if (id === 'CAM-A') a++;
+    if (id === 'CAM-B') b++;
+  }
+  // CAM-A: 2 fps × 10 s + vài lượt trạm; CAM-B: 5 fps × 10 s + vài lượt trạm.
+  assert.ok(a >= 19 && a <= 24, `CAM-A kẹp 2 fps + lịch trạm trong 10 s: ${a}`);
+  assert.ok(b >= 49 && b <= 56, `CAM-B kẹp 5 fps + lịch trạm trong 10 s: ${b}`);
+});
+
+test('M2-CAPTURE: nguồn không còn gọi toDataURL; worker dùng OffscreenCanvas.convertToBlob; có Blob + object URL và thu hồi', async () => {
+  const dir = fileURLToPath(new URL('..', import.meta.url));
+  const src = readFileSync(`${dir}camera-capture-32.js`, 'utf8');
+  const worker = readFileSync(`${dir}camera-encode-worker-32.js`, 'utf8');
+  assert.equal(/toDataURL\s*\(/.test(src), false, 'camera-capture-32.js còn gọi toDataURL');
+  assert.equal(/toDataURL\s*\(/.test(worker), false, 'worker còn gọi toDataURL');
+  assert.ok(/convertToBlob/.test(worker), 'worker phải dùng OffscreenCanvas.convertToBlob');
+  assert.ok(/new Worker\(/.test(src) && /createObjectURL/.test(src) && /revokeObjectURL/.test(src), 'có Worker + object URL + thu hồi');
+
+  const env = stubEnv();
+  const prevDoc = globalThis.document;
+  const origRevoke = URL.revokeObjectURL;
+  const revoked = [];
+  URL.revokeObjectURL = u => { revoked.push(u); if (origRevoke) origRevoke.call(URL, u); };
+  globalThis.document = env.doc;
+  try {
+    const capture = createCameraCapture32({ renderer: env.renderer, scene: env.scene, THREE: env.THREE, cameras: [cam] });
+    const f1 = await capture.captureFrame('CAM-HX-001');
+    assert.ok(f1.url);
+    const u1 = f1.url;
+    const f2 = await capture.captureFrame('CAM-HX-001');
+    const u2 = f2.url;
+    const f3 = await capture.captureFrame('CAM-HX-001');
+    const u3 = f3.url;
+    assert.ok(revoked.includes(u1), 'URL của khung cũ bị thu hồi khi trượt khỏi latest/buffer');
+    capture.dispose();
+    assert.ok(revoked.includes(u2) && revoked.includes(u3), 'dispose thu hồi URL còn giữ');
+  } finally {
+    URL.revokeObjectURL = origRevoke;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  }
 });

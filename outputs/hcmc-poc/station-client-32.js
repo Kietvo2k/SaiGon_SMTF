@@ -481,15 +481,19 @@ export function startStationLoop32(app, { perception, capture, transport, camera
   const frameGapMs = 1000 / FRAME_FPS_32 - 50;   // chừa biên để nhịp 0,5 s không bỏ mất khung
   // Luân phiên: mỗi camera một khung mỗi ROT_GAP_MS; 10 camera × 12 khung/phút = 120 < hạn mức 150 khung/phút.
   const ROT_GAP_MS = rotGapMs || 5000;
-  let running = true, busy = false, timer = null, open = null, lastSeq = null, lastFrameMs = 0, rotIndex = 0;
-  const lastBeforeMs = new Map();
+  let running = true, busy = false, timer = null, open = null, lastSeq = null, lastFrameMs = 0, rotIndex = 0, sending = false;
   const lastSentMs = new Map();
   const setOpen = id => {
     const next = id && camIds.includes(id) ? id : null;
     if (open === next) return open;
-    if (!streamAll) {                     // streamAll: mọi camera đã bật 1 fps, không quản theo từng camera
-      if (open && capture.setStream) capture.setStream(open, false, FRAME_FPS_32);
-      if (next && capture.setStream) capture.setStream(next, true, FRAME_FPS_32);
+    if (streamAll) {                      // streamAll: camera đang mở vẫn được xem 2 fps theo hàng đợi chụp chung
+      if (typeof capture.setViewer === 'function') {
+        if (open) capture.setViewer(open, false, FRAME_FPS_32);
+        if (next) capture.setViewer(next, true, FRAME_FPS_32);
+      }
+    } else if (capture.setStream) {
+      if (open) capture.setStream(open, false, FRAME_FPS_32);
+      if (next) capture.setStream(next, true, FRAME_FPS_32);
     }
     open = next;
     lastSeq = null;
@@ -497,16 +501,29 @@ export function startStationLoop32(app, { perception, capture, transport, camera
   };
   setOpen(openCamera || camIds[0] || null);
 
-  // Mở rộng: bật/tắt stream nhẹ (1 fps) cho MỌI camera để web xem được từng camera; khung gửi đi luân phiên.
+  // streamAll: lịch gửi trạm luân phiên MỌI camera (1 khung / ROT_GAP_MS); không bật interval riêng từng camera.
   const streamAllOn = (on = true) => {
-    if (!streamAll || !capture.setStream) return;
-    for (const id of camIds) capture.setStream(id, on, 1);
+    if (!streamAll) return;
+    if (capture.setStream) for (const id of camIds) capture.setStream(id, on, 1);
+    if (typeof capture.setStationSchedule === 'function') capture.setStationSchedule(on, ROT_GAP_MS);
   };
   streamAllOn();
 
-  // Gửi khung: nếu streamAll thì xoay vòng từng camera, ngược lại chỉ camera đang mở (2 fps).
-  const sendFrameTick = () => {
-    if (!camIds.length) return;
+  // Khung đã nén là Blob (camera-capture-32): đổi sang base64 khi gửi trạm; vẫn nhận jpeg data URL cũ nếu có.
+  const base64OfFrame32 = async f => {
+    if (f && f.blob && typeof f.blob.arrayBuffer === 'function') {
+      const bytes = new Uint8Array(await f.blob.arrayBuffer());
+      let bin = '';
+      const CHUNK = 0x8000;
+      for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+      return btoa(bin);
+    }
+    return base64OfDataUrl32(f && f.jpeg);
+  };
+
+  // Gửi khung: nếu streamAll thì xoay vòng từng camera (1 khung / 5 s), ngược lại chỉ camera đang mở (2 fps).
+  const sendFrameTick = async () => {
+    if (!camIds.length || sending) return;
     let id = null;
     if (streamAll) {
       const now = Date.now();
@@ -521,11 +538,19 @@ export function startStationLoop32(app, { perception, capture, transport, camera
       id = open;
     }
     const f = capture.latestFrame(id);
-    if (!f || !f.jpeg) return;
+    if (!f || (!f.blob && !f.jpeg)) return;
     if (id === open && f.seq === lastSeq) return;
-    lastSentMs.set(id, Date.now());
-    if (id === open) { lastSeq = f.seq; lastFrameMs = Date.now(); }
-    transport.sendFrame(id, f.seq, base64OfDataUrl32(f.jpeg), f.w, f.h);
+    sending = true;
+    try {
+      const b64 = await base64OfFrame32(f);
+      lastSentMs.set(id, Date.now());
+      if (id === open) { lastSeq = f.seq; lastFrameMs = Date.now(); }
+      transport.sendFrame(id, f.seq, b64, f.w, f.h);
+    } catch (e) {
+      log(`[station] khung ${id} lỗi: ${e && e.message}`);
+    } finally {
+      sending = false;
+    }
   };
 
   const handleViolation = async (rec, tSim) => {
@@ -551,12 +576,7 @@ export function startStationLoop32(app, { perception, capture, transport, camera
       busy = true;
       try {
         const tSim = app.traffic.sim.counters.t;
-        const now = Date.now();
-        for (const id of camIds) {
-          if (id === open || now - (lastBeforeMs.get(id) || 0) < beforeMs) continue;
-          lastBeforeMs.set(id, now);
-          await capture.captureFrame(id);
-        }
+        // Khung "trước vạch" lấy từ latestFrame do hàng đợi chụp theo nhu cầu cung cấp (không chụp thêm mỗi giây).
         perception.scan(tSim);
         for (const rec of perception.drainViolations()) {
           try { await handleViolation(rec, tSim); } catch (e) { log(`[station] vi phạm ${rec.vehicle_id}: ${e && e.message}`); }

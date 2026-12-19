@@ -1,0 +1,153 @@
+{
+  "url": "http://127.0.0.1:8843/hcmc-poc/webgpu-materials-24.html?v=32a&app=smart&region=bac",
+  "ok": true,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "consoleWarnings": [
+    "The powerPreference option is currently ignored when calling requestAdapter() on Windows. See https://crbug.com/369219127",
+    "Mật độ 31E: registry signature chưa hiển thị đủ {buildings: Array(30), ways: Array(27), modules: Array(6)}",
+    "Calling [RenderPassEncoder (unlabeled)].Draw with a vertex count of 0 is unusual.",
+    "Mật độ 31E: registry signature chưa hiển thị đủ {buildings: Array(30), ways: Array(27), modules: Array(6)}",
+    "Mật độ 31E: registry signature chưa hiển thị đủ {buildings: Array(30), ways: Array(27), modules: Array(6)}",
+    "Mật độ 31E: registry signature chưa hiển thị đủ {buildings: Array(30), ways: Array(27), modules: Array(6)}",
+    "Mật độ 31E: registry signature chưa hiển thị đủ {buildings: Array(30), ways: Array(27), modules: Array(6)}",
+    "Mật độ 31E: registry signature chưa hiển thị đủ {buildings: Array(30), ways: Array(27), modules: Array(6)}"
+  ],
+  "readyMs": 9326,
+  "backend": "WebGPU",
+  "before": {
+    "debug": {
+      "captures": 1,
+      "evidence": 1,
+      "scheduled": 1,
+      "captureErrors": 0,
+      "byCamera": {
+        "CAM-HX-001": 1
+      },
+      "lastCameraId": "CAM-HX-001",
+      "lastCaptureAt": 1797707992110,
+      "viewers": [
+        "CAM-HX-001"
+      ],
+      "stationEnabled": true
+    },
+    "stats": {
+      "captures": 1,
+      "evidence": 1,
+      "scheduled": 1,
+      "captureErrors": 0,
+      "byCamera": {
+        "CAM-HX-001": 1
+      },
+      "lastCameraId": "CAM-HX-001",
+      "lastCaptureAt": 1797707992110,
+      "viewers": [
+        "CAM-HX-001"
+      ],
+      "stationEnabled": true,
+      "queueRunning": true,
+      "scheduler": {
+        "captures": 1,
+        "byCamera": {
+          "CAM-HX-001": 1
+        },
+        "stationOn": true,
+        "started": true
+      }
+    }
+  },
+  "after": {
+    "debug": {
+      "captures": 113,
+      "evidence": 27,
+      "scheduled": 113,
+      "captureErrors": 0,
+      "byCamera": {
+        "CAM-HX-001": 59,
+        "CAM-HX-002": 6,
+        "CAM-HX-003": 6,
+        "CAM-HX-004": 6,
+        "CAM-HX-005": 6,
+        "CAM-HX-006": 6,
+        "CAM-HX-007": 6,
+        "CAM-HX-008": 6,
+        "CAM-HX-009": 6,
+        "CAM-HX-010": 6
+      },
+      "lastCameraId": "CAM-HX-001",
+      "lastCaptureAt": 1797708032607,
+      "viewers": [
+        "CAM-HX-001"
+      ],
+      "stationEnabled": true
+    },
+    "stats": {
+      "captures": 113,
+      "evidence": 27,
+      "scheduled": 113,
+      "captureErrors": 0,
+      "byCamera": {
+        "CAM-HX-001": 59,
+        "CAM-HX-002": 6,
+        "CAM-HX-003": 6,
+        "CAM-HX-004": 6,
+        "CAM-HX-005": 6,
+        "CAM-HX-006": 6,
+        "CAM-HX-007": 6,
+        "CAM-HX-008": 6,
+        "CAM-HX-009": 6,
+        "CAM-HX-010": 6
+      },
+      "lastCameraId": "CAM-HX-001",
+      "lastCaptureAt": 1797708032607,
+      "viewers": [
+        "CAM-HX-001"
+      ],
+      "stationEnabled": true,
+      "queueRunning": true,
+      "scheduler": {
+        "captures": 113,
+        "byCamera": {
+          "CAM-HX-001": 59,
+          "CAM-HX-002": 6,
+          "CAM-HX-003": 6,
+          "CAM-HX-004": 6,
+          "CAM-HX-005": 6,
+          "CAM-HX-006": 6,
+          "CAM-HX-007": 6,
+          "CAM-HX-008": 6,
+          "CAM-HX-009": 6,
+          "CAM-HX-010": 6
+        },
+        "stationOn": true,
+        "started": true
+      }
+    }
+  },
+  "captures30s": 112,
+  "scheduled30s": 112,
+  "byCamera30s": {
+    "CAM-HX-001": 58,
+    "CAM-HX-002": 6,
+    "CAM-HX-003": 6,
+    "CAM-HX-004": 6,
+    "CAM-HX-005": 6,
+    "CAM-HX-006": 6,
+    "CAM-HX-007": 6,
+    "CAM-HX-008": 6,
+    "CAM-HX-009": 6,
+    "CAM-HX-010": 6
+  },
+  "cameraIds": [
+    "CAM-HX-001",
+    "CAM-HX-002",
+    "CAM-HX-003",
+    "CAM-HX-004",
+    "CAM-HX-005",
+    "CAM-HX-006",
+    "CAM-HX-007",
+    "CAM-HX-008",
+    "CAM-HX-009",
+    "CAM-HX-010"
+  ]
+}
