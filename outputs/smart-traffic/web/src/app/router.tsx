@@ -14,7 +14,7 @@ export const routes: RouteObject[] = [
       { index: true, lazy: () => import('../routes/landing') },
       { path: 'citizen/*', lazy: () => import('../routes/citizen') },
       { path: 'officer/*', lazy: () => import('../routes/officer') },
-      { path: 'admin/*', lazy: () => import('../routes/admin') },
+      { path: 'admin/*', lazy: () => import('../routes/admin/AdminApp') },
       { path: '3d', lazy: () => import('../routes/three-d') },
       { path: '*', lazy: () => import('../routes/not-found') }
     ]

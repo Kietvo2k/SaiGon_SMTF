@@ -1,0 +1,22 @@
+{
+  "task": "M3-OFFICER",
+  "role": "code",
+  "branch": "plan12/m3-officer",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-officer",
+  "baseSha": "2228adecd97ee9295ea0542528052f03365c9e1e",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M3-OFFICER"],
+  "writablePaths": [
+    "outputs/smart-traffic/web/src/routes/officer/",
+    "outputs/smart-traffic/web/src/routes/admin/",
+    "outputs/smart-traffic/web/src/entries/officer/",
+    "outputs/smart-traffic/web/src/data/officer.ts",
+    "outputs/smart-traffic/web/src/i18n/",
+    "outputs/smart-traffic/web/src/app/router.tsx",
+    "tasks/M3-OFFICER/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Đăng ký cán bộ bằng số định danh mẫu phải hiện trạng thái Chờ duyệt; admin từ chối thì vai trò không đổi. Chuyển trạng thái vi phạm sai vòng đời (ví dụ paid -> confirmed) không được hiện nút và adapter phải chặn.",
+  "firstCheck": "npm run check"
+}
