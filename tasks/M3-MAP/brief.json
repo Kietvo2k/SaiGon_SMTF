@@ -1,0 +1,23 @@
+{
+  "task": "M3-MAP",
+  "role": "code",
+  "branch": "plan12/m3-map",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-map",
+  "baseSha": "634906062d91cb56fd1baee90da2e370ab14255d",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M3-MAP"],
+  "writablePaths": [
+    "outputs/smart-traffic/web/src/routes/citizen/map/",
+    "outputs/smart-traffic/web/src/shared/map/",
+    "outputs/smart-traffic/web/src/data/",
+    "outputs/smart-traffic/web/public/map/",
+    "outputs/smart-traffic/web/package.json",
+    "outputs/smart-traffic/web/src/app/router.tsx",
+    "scripts/build-map-geojson.mjs",
+    "tasks/M3-MAP/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Chọn cùng một nút làm điểm đi và điểm đến phải ra tuyến rỗng 0 phút, 0 CO₂; bấm bản đồ ngoài vùng đường vẫn ánh xạ về nút gần nhất thuộc thành phần chính của đồ thị.",
+  "firstCheck": "cd outputs/smart-traffic/web && npm run typecheck && npm run test && npm run build"
+}

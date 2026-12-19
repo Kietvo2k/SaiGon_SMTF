@@ -32,7 +32,7 @@ describe('router SPA', () => {
     expect(typeof root.lazy).toBe('function');
     const children = root.children ?? [];
     const paths = children.map(child => child.path ?? '(index)');
-    expect(paths).toEqual(['(index)', 'citizen/*', 'officer/*', 'admin/*', '3d', '*']);
+    expect(paths).toEqual(['(index)', 'citizen/map', 'citizen/*', 'officer/*', 'admin/*', '3d', '*']);
     for (const child of children) expect(typeof child.lazy).toBe('function');
   });
 
