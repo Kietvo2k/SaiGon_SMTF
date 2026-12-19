@@ -225,7 +225,7 @@ test('GATE-META-08 CLI release chặn bằng chứng sai SHA và xuất đủ m�
   assert.equal(checks.size, report.checks.length);
   const required = [
     'AGENT-PREFLIGHT', 'GATE-META', 'GATE-CROSS', 'SIM-REGRESSION',
-    'WEB-TYPECHECK', 'WEB-TEST', 'WEB-BUILD', 'API-REGRESSION',
+    'WEB-TYPECHECK', 'WEB-TEST', 'WEB-BUILD', 'RULES-TEST', 'FIREBASE-RULES', 'FUNCTIONS-TEST',
     'PUB-01', 'DATA-01', 'SIM-01', 'SIM-A1', 'AI-01', 'CAM-01', 'USER-01', 'PERF-01', 'DOCKER-01',
   ];
   for (const id of required) assert.equal(checks.get(id)?.status, 'BLOCKED', id);

@@ -38,7 +38,7 @@ globalThis.window = globalThis;
 require(path.resolve('outputs/hcmc-poc/data/road-graph-31.js'));
 require(path.resolve('outputs/hcmc-poc/data/scene.js'));
 const G = globalThis.ROAD_GRAPH_31, D = globalThis.CITY_DATA;
-const nodeMap = JSON.parse(fs.readFileSync(path.resolve('outputs/smart-traffic/backend/app/seed/node_map.json'), 'utf8'));
+const nodeMap = JSON.parse(fs.readFileSync(path.resolve('shared/fixtures/legacy-seed/node_map.json'), 'utf8'));
 const nodeIdByOsm = new Map(nodeMap.map(m => [m.osm_id, m.node_id]));
 const { buildTrafficNetwork31, createTrafficSim31, STEP, LIGHT_FACTOR } = await import(new URL('../outputs/hcmc-poc/city-traffic-sim-31.js?v=32a', import.meta.url).href);
 const { buildSignalPlan32 } = await import(new URL('../outputs/hcmc-poc/signal-plan-32.js?v=32a', import.meta.url).href);

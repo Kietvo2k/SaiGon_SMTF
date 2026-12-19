@@ -684,7 +684,7 @@ function validateAll({ D, G, newDataRoads, newGraphRoads, newEdges, flatNodes, f
   ensure(inTiles === regularBuildings.length, 'số công trình trong ô không khớp');
   ensure(anchors.length > 0, 'thiếu công trình neo để khóa khu');
   // Camera + node_map + signal plan
-  const seedDir = join(REPO, 'outputs/smart-traffic/backend/app/seed');
+  const seedDir = join(REPO, 'shared/fixtures/legacy-seed');
   if (existsSync(join(seedDir, 'cameras.json')) && existsSync(join(seedDir, 'node_map.json'))) {
     const cameras = JSON.parse(readFileSync(join(seedDir, 'cameras.json'), 'utf8'));
     const nodeMap = JSON.parse(readFileSync(join(seedDir, 'node_map.json'), 'utf8'));

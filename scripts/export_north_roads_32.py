@@ -3,7 +3,7 @@
 Đầu vào:
   - outputs/hcmc-poc/data/road-graph-31.json  (G.edges, G.roads: tên, cấp đường)
   - outputs/hcmc-poc/city-region-31.js        (đa giác khu `bac`, đỉnh trong `const V`)
-  - outputs/smart-traffic/backend/app/seed/node_map.json (6 nút HX)
+  - shared/fixtures/legacy-seed/node_map.json (6 nút HX)
 Đầu ra:
   - outputs/smart-traffic/web/public/north-roads-32.json
 

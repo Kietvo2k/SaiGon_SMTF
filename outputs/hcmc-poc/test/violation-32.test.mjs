@@ -19,7 +19,7 @@ globalThis.window = globalThis;
 require(path.resolve('outputs/hcmc-poc/data/road-graph-31.js'));
 require(path.resolve('outputs/hcmc-poc/data/scene.js'));
 const G = globalThis.ROAD_GRAPH_31, D = globalThis.CITY_DATA;
-const nodeMap = JSON.parse(fs.readFileSync(path.resolve('outputs/smart-traffic/backend/app/seed/node_map.json'), 'utf8'));
+const nodeMap = JSON.parse(fs.readFileSync(path.resolve('shared/fixtures/legacy-seed/node_map.json'), 'utf8'));
 const WIDTHS = { motorway: 16, trunk: 15, primary: 14, secondary: 11, tertiary: 8, residential: 5, living_street: 4, service: 3.5, unclassified: 5, footway: 2.5, pedestrian: 12, cycleway: 2, path: 1.5 };
 const widthOf = i => D.roads[i].lanes ? Math.max(WIDTHS[D.roads[i].type] || 4, D.roads[i].lanes * 3.1) : WIDTHS[D.roads[i].type] || 4;
 const drawn = i => !D.roads[i].tunnel && G.roads[i].skipRender !== 'hide';
@@ -304,7 +304,7 @@ test('confidenceOf32: gần > xa, giữa khung > lệch góc, không bị che > 
 // nhiều xe hơn (190 bản ghi so với 78 trước) nhưng phần lớn ở xa hơn → tin cậy trung bình giảm,
 // tỉ lệ `new` rơi còn ~29 %. Đặc tả §4.4 giữ nguyên: confidence ≥ 0,85 và OCR ≥ 0,75 mới `new`.
 test('8 phút cao điểm camera HX: 20–45 % bản ghi `new`; biển sai định dạng luôn `needs_review`', () => {
-  const cameras = JSON.parse(fs.readFileSync(path.resolve('outputs/smart-traffic/backend/app/seed/cameras.json'), 'utf8'))
+  const cameras = JSON.parse(fs.readFileSync(path.resolve('shared/fixtures/legacy-seed/cameras.json'), 'utf8'))
     .filter(c => String(c.camera_id).startsWith('CAM-HX'));
   const controller = createSignalController32({ net, sim: null, mode: 'fixed' });
   const zones = buildZones32({ net, cameras });

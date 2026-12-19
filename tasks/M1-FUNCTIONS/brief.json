@@ -1,0 +1,39 @@
+{
+  "task": "M1-FUNCTIONS",
+  "role": "code",
+  "branch": "plan12/m1-functions",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-functions",
+  "baseSha": "04bc4fae563473ed81f662f468552afa01071931",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-FUNCTIONS"],
+  "writablePaths": [
+    "api/",
+    "server/",
+    "scripts/dev/api-dev.mjs",
+    "vercel.json",
+    "package.json",
+    "tasks/M1-FUNCTIONS/",
+    "outputs/smart-traffic/backend/",
+    "scripts/hardtest/run.mjs",
+    "scripts/hardtest/meta.test.mjs",
+    "compose.yaml",
+    "docker/",
+    "shared/fixtures/legacy-seed/",
+    "shared/test/rules-plates.test.mjs",
+    "outputs/hcmc-poc/test/",
+    "outputs/hcmc-poc/scripts/build-bac-assets.mjs",
+    "outputs/smart-traffic/web/src/lib/labels.test.ts",
+    "scripts/kpi-ab-32.mjs",
+    "scripts/perf-soak-32.cjs",
+    "scripts/export_north_roads_32.py",
+    "public-manifest.json"
+  ],
+  "requiredReads": [
+    "docs/agent/PLAN-2026-12.md",
+    "docs/agent/PUBLIC-DEMO-SPEC.md",
+    "docs/agent/CONTRACT-PUBLIC-DEMO.md"
+  ],
+  "round": 0,
+  "edgeCase": "Chuyển trạng thái sai cạnh bị 409, sai vai trò bị 403, thiếu token 401; nộp khi chưa notified bị từ chối; seq tăng liên tục khi ghi đồng thời; lệnh không ack hết hạn sau 10 giây thành expired; cron chỉ xoá sessions/* cũ hơn 24 giờ.",
+  "firstCheck": "npm run check"
+}

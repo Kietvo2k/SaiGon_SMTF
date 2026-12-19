@@ -32,13 +32,6 @@ function parseArguments(args) {
   return { profile, outputBase: resolve(options.get('--output-dir') ?? tmpdir()) };
 }
 
-function pythonExecutable() {
-  if (process.env.HARDTEST_PYTHON) return process.env.HARDTEST_PYTHON;
-  const executable = process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python';
-  const venvs = ['.venv', '.venv311'].map(name => join(root, 'outputs/smart-traffic/backend', name, executable));
-  return venvs.find(existsSync) ?? 'python';
-}
-
 function nodeTests(id, files, timeoutMs = 3 * minute, requiredCases = []) {
   return {
     id, command: node, cwd: root, args: ['--test', '--test-reporter=tap', ...files],
@@ -48,9 +41,15 @@ function nodeTests(id, files, timeoutMs = 3 * minute, requiredCases = []) {
 
 const caseIds = (prefix, count) => Array.from({ length: count }, (_, i) => `${prefix}-${String(i + 1).padStart(2, '0')}`);
 
+function emulatorTests(id, files, timeoutMs = 5 * minute) {
+  return {
+    id, command: node, cwd: root, args: ['server/test/emulator-runner.mjs', ...files],
+    timeoutMs, reporter: 'tap', requiredFiles: files,
+  };
+}
+
 function ciChecks(outputDir) {
   const vitestReport = join(outputDir, 'WEB-TEST.json');
-  const pytestReport = join(outputDir, 'API-REGRESSION.xml');
   return [
     nodeTests('AGENT-PREFLIGHT', ['scripts/agent/preflight.test.mjs']),
     nodeTests('GATE-META', ['scripts/hardtest/kpi.test.mjs', 'scripts/hardtest/evidence.test.mjs', 'scripts/hardtest/meta.test.mjs'], 3 * minute, caseIds('GATE-META', 9)),
@@ -79,15 +78,15 @@ function ciChecks(outputDir) {
       cwd: webRoot,
       timeoutMs: 3 * minute,
     },
-    {
-      id: 'API-REGRESSION',
-      command: pythonExecutable(),
-      args: ['-B', '-m', 'pytest', 'outputs/smart-traffic/backend/tests', '-q', '-p', 'no:cacheprovider', '--junitxml', pytestReport],
-      cwd: root,
-      timeoutMs: 12 * minute,
-      reporter: 'junit',
-      reportPath: pytestReport,
-    },
+    nodeTests('RULES-TEST', [
+      'shared/test/rules-counters.test.mjs',
+      'shared/test/rules-legacy.test.mjs',
+      'shared/test/rules-lifecycle.test.mjs',
+      'shared/test/rules-penalty.test.mjs',
+      'shared/test/rules-plates.test.mjs',
+    ]),
+    emulatorTests('FIREBASE-RULES', ['firebase/test/rules.test.mjs', 'firebase/test/seed.test.mjs']),
+    emulatorTests('FUNCTIONS-TEST', ['server/test/functions.test.mjs']),
   ];
 }
 
