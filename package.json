@@ -13,7 +13,9 @@
     "check:docs": "node scripts/agent/check-docs.mjs",
     "model:eval": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/model/eval.mjs",
     "model:fetch": "node scripts/model/fetch-yolox.mjs",
-    "model:gt": "node scripts/model/make-gt-fixtures.mjs"
+    "model:gt": "node scripts/model/make-gt-fixtures.mjs",
+    "bench:3d": "node scripts/perf/bench-3d.mjs",
+    "asset:budget": "node scripts/perf/asset-budget.mjs"
   },
   "devDependencies": {
     "onnxruntime-node": "1.31.1",
