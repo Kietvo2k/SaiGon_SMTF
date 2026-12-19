@@ -216,17 +216,32 @@
     </div>
   </main>
   <script src="vendor/earcut.min.js"></script>
-  <script src="data/scene.js?v=31a"></script>
-  <script src="data/semantic-materials-08.js?v=31a"></script>
-  <script src="data/ba-son-bridge-detail.js?v=31a"></script>
-  <script src="data/webgpu-corrections-24.js?v=31a"></script>
-  <script src="data/road-graph-31.js?v=31a"></script>
-  <script src="data/bach-dang-footbridge.js?v=31a"></script>
-  <script src="data/bridge-corrections-31.js?v=31a"></script>
-  <script src="data/signature-registry-31.js?v=31a"></script>
-  <script src="data/street-furniture-31.js?v=31a"></script>
+  <script>
+    // M2-ASSETS: chế độ cổ điển (không app=smart) giữ nguyên đường nạp <script> đồng bộ của 31A.
+    // Chế độ app=smart không nạp dữ liệu toàn thành phố; asset-loader-32.js tải dữ liệu khu Bắc bất đồng bộ.
+    (function(){
+      if(new URLSearchParams(location.search).get('app')==='smart')return;
+      ['data/scene.js?v=31a','data/semantic-materials-08.js?v=31a','data/ba-son-bridge-detail.js?v=31a','data/webgpu-corrections-24.js?v=31a','data/road-graph-31.js?v=31a','data/bach-dang-footbridge.js?v=31a','data/bridge-corrections-31.js?v=31a','data/signature-registry-31.js?v=31a','data/street-furniture-31.js?v=31a'].forEach(function(src){document.write('<script src="'+src+'"><\/script>');});
+    })();
+  </script>
   <script>window.addEventListener('error',event=>{console.error('CITY24_ERROR',event.message,event.filename,event.lineno,event.colno);const text=document.getElementById('loaderText');if(text)text.textContent=`Lỗi dựng cảnh · ${event.message} · dòng ${event.lineno||'?'}`;});</script>
-  <script type="module">import './catalog-gen.js?v=1';import(new URLSearchParams(location.search).get('app')==='smart'?'./webgpu-materials-24.js?v=32c':'./webgpu-materials-24.js?v=31a');</script>
+  <script type="module">
+    await import("./catalog-gen.js?v=1");
+    if(new URLSearchParams(location.search).get('app')==='smart'){
+      try{
+        const {startBacAssets32}=await import('./asset-loader-32.js?v=32a');
+        const controller=await startBacAssets32({camera:{x:-800,z:-1950}});
+        window.__bacDetailsReady=controller.whenReady;
+        await import('./webgpu-materials-24.js?v=32c');
+      }catch(error){
+        console.error('BAC_ASSETS_ERROR',error);
+        const text=document.getElementById('loaderText');
+        if(text)text.textContent=`Lỗi tải dữ liệu khu Bắc · ${error?.message||error}`;
+      }
+    }else{
+      await import('./webgpu-materials-24.js?v=31a');
+    }
+  </script>
   <script type="module" src="flood-ui-25.js?v=31a"></script>
 </body>
 </html>

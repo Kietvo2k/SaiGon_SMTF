@@ -1,0 +1,27 @@
+{
+  "task": "M2-ASSETS",
+  "role": "code",
+  "branch": "plan12/m2-assets",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m2-assets",
+  "baseSha": "bb88e4ae71064d645b2669b80c987c8f411cd3a5",
+  "specVersion": "plan-2026-12",
+  "requirements": [
+    "M2-ASSETS"
+  ],
+  "writablePaths": [
+    "outputs/hcmc-poc/scripts/build-bac-assets.mjs",
+    "outputs/hcmc-poc/data/bac/",
+    "outputs/hcmc-poc/asset-loader-32.js",
+    "outputs/hcmc-poc/webgpu-materials-24.html",
+    "outputs/hcmc-poc/webgpu-materials-24.js",
+    "scripts/perf/asset-budget.mjs",
+    "scripts/perf/asset-budget.test.mjs",
+    "public-manifest.json",
+    ".gitattributes",
+    "tasks/M2-ASSETS/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Tuyến cắt ranh khu Bắc: giữ đoạn nối và cầu biên; không còn cạnh/nút/camera tham chiếu ID đã lọc mất; chế độ không app=smart vẫn dùng đường nạp cũ.",
+  "firstCheck": "npm run check"
+}

@@ -1,0 +1,129 @@
+{
+  "version": "public-manifest-32a",
+  "budgetBytes": 83886080,
+  "budgetLabel": "80 MB",
+  "note": "Danh sách cho phép (allowlist) cho bản public — PLAN-2026-12 PUB-01, ASSET-BUDGET. Mọi tệp ngoài danh sách này không thuộc gói tĩnh public. data/bac/manifest.json ghi thêm đường dẫn, kích thước, SHA-256 và nguồn cho từng tệp dữ liệu khu Bắc.",
+  "entries": [
+    {
+      "id": "3d-smart-html",
+      "role": "3D chế độ smart · trang và stylesheet",
+      "paths": [
+        "outputs/hcmc-poc/webgpu-materials-24.html",
+        "outputs/hcmc-poc/webgpu-materials-24.css"
+      ]
+    },
+    {
+      "id": "3d-smart-js",
+      "role": "3D chế độ smart · mô-đun JS dùng chung đường nạp cổ điển và smart",
+      "glob": "outputs/hcmc-poc/*.js"
+    },
+    {
+      "id": "3d-smart-vendor",
+      "role": "three.js r186 WebGPU/TSL, addon loader và earcut kèm giấy phép",
+      "path": "outputs/hcmc-poc/vendor"
+    },
+    {
+      "id": "3d-bac-data",
+      "role": "Dữ liệu khu Bắc sinh bởi build-bac-assets.mjs: ô công trình, ô đồ thị, lớp nhỏ, manifest SHA-256, texture WebP q82",
+      "path": "outputs/hcmc-poc/data/bac",
+      "verifyDataManifest": "outputs/hcmc-poc/data/bac/manifest.json"
+    },
+    {
+      "id": "3d-runtime-json",
+      "role": "JSON 3D chế độ smart đọc lúc dựng cảnh (facade 30B, danh mục ngập Flood Lab)",
+      "paths": [
+        "outputs/hcmc-poc/data/facades-30.json",
+        "outputs/hcmc-poc/data/flood-scenario-catalog-25.json",
+        "outputs/hcmc-poc/data/flood-source-registry-25.json"
+      ]
+    },
+    {
+      "id": "3d-smart-hdr",
+      "role": "HDRI chiếu sáng Poly Haven Venice Sunset 1K (CC0), nguồn ghi trong mã dựng cảnh",
+      "paths": [
+        "outputs/hcmc-poc/data/venice_sunset_1k.hdr"
+      ]
+    },
+    {
+      "id": "3d-smart-textures",
+      "role": "Texture runtime 3D chế độ smart (bản gốc còn đường dẫn cứng trong mã ngoài phạm vi lát M2-ASSETS; bản WebP chất lượng 82 đã nén nằm trong data/bac/textures)",
+      "paths": [
+        "outputs/hcmc-poc/data/sentinel-2016.jpg",
+        "outputs/hcmc-poc/data/sentinel-2016-lite.jpg",
+        "outputs/hcmc-poc/assets/facades15/facade-atlas.jpg",
+        "outputs/hcmc-poc/assets/facades15/facade-atlas-lite.jpg",
+        "outputs/hcmc-poc/assets/facades15/facade-mask.png",
+        "outputs/hcmc-poc/assets/facades15/facade-mask-lite.png",
+        "outputs/hcmc-poc/assets/pbr30/asphalt_ao_1k.jpg",
+        "outputs/hcmc-poc/assets/pbr30/asphalt_diff_1k.jpg",
+        "outputs/hcmc-poc/assets/pbr30/asphalt_nor_gl_1k.jpg",
+        "outputs/hcmc-poc/assets/pbr30/asphalt_rough_1k.jpg",
+        "outputs/hcmc-poc/assets/pbr30/pavement_ao_1k.jpg",
+        "outputs/hcmc-poc/assets/pbr30/pavement_diff_1k.jpg",
+        "outputs/hcmc-poc/assets/pbr30/pavement_nor_gl_1k.jpg",
+        "outputs/hcmc-poc/assets/pbr30/pavement_rough_1k.jpg",
+        "outputs/hcmc-poc/assets/pbr30/SOURCES.json",
+        "outputs/hcmc-poc/assets/hero20/opera-arch-rectified-hd.jpg",
+        "outputs/hcmc-poc/assets/hero20b/continental-facade-rectified-hd.jpg",
+        "outputs/hcmc-poc/assets/hero20b/caravelle-wing-rectified-hd.jpg"
+      ]
+    },
+    {
+      "id": "3d-smart-seed",
+      "role": "Seed tĩnh camera và node_map mà app smart đọc (đường dẫn cố định trong mã ngoài phạm vi lát M2-ASSETS)",
+      "paths": [
+        "outputs/smart-traffic/backend/app/seed/cameras.json",
+        "outputs/smart-traffic/backend/app/seed/node_map.json"
+      ]
+    },
+    {
+      "id": "web-2d",
+      "role": "Web 2D: khi đã có outputs/smart-traffic/web/dist thì chỉ tính dist; chưa có dist thì tính tệp nguồn có sẵn",
+      "webBuild": {
+        "dir": "outputs/smart-traffic/web/dist",
+        "fallback": [
+          "outputs/smart-traffic/web/src",
+          "outputs/smart-traffic/web/public",
+          "outputs/smart-traffic/web/index-citizen.html",
+          "outputs/smart-traffic/web/index-officer.html",
+          "outputs/smart-traffic/web/package.json",
+          "outputs/smart-traffic/web/tsconfig.json",
+          "outputs/smart-traffic/web/vite.config.ts"
+        ]
+      }
+    }
+  ],
+  "attribution": [
+    "outputs/hcmc-poc/vendor/THREE-LICENSE.txt",
+    "outputs/hcmc-poc/vendor/EARCUT-LICENSE.txt",
+    "outputs/hcmc-poc/vendor/GLTFLoader-r128.LICENSE",
+    "outputs/hcmc-poc/vendor/RGBELOADER-LICENSE.txt",
+    "outputs/hcmc-poc/assets/pbr30/SOURCES.json"
+  ],
+  "forbidden": [
+    "outputs/hcmc-poc/data/tiles-18",
+    "outputs/hcmc-poc/data/scene.js",
+    "outputs/hcmc-poc/data/scene.json",
+    "outputs/hcmc-poc/data/road-graph-31.js",
+    "outputs/hcmc-poc/data/road-graph-31.json",
+    "outputs/hcmc-poc/data/street-furniture-31.js",
+    "outputs/hcmc-poc/data/street-furniture-31.json",
+    "outputs/hcmc-poc/data/signature-registry-31.js",
+    "outputs/hcmc-poc/data/signature-registry-31.json",
+    "outputs/hcmc-poc/data/bridge-corrections-31.js",
+    "outputs/hcmc-poc/data/bridge-corrections-31.json",
+    "outputs/hcmc-poc/data/osm-raw.json",
+    "Proj_SmartTraffic",
+    "research/",
+    "work/",
+    "var/",
+    "node_modules/",
+    ".venv",
+    ".env",
+    "credentials",
+    "serviceAccount",
+    "plates.json",
+    ".sqlite",
+    ".db"
+  ]
+}
