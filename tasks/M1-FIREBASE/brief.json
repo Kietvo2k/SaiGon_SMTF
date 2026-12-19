@@ -1,0 +1,22 @@
+{
+  "task": "M1-FIREBASE",
+  "role": "code",
+  "branch": "plan12/m1-firebase",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-firebase",
+  "baseSha": "51c62983f73e1c11c65e79910b5f43f73b1c020d",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-FIREBASE"],
+  "writablePaths": [
+    "firebase.json",
+    ".firebaserc.example",
+    "firebase/",
+    "package.json",
+    "package-lock.json",
+    ".gitignore",
+    "tasks/M1-FIREBASE/"
+  ],
+  "requiredReads": ["docs/agent/PLAN-2026-12.md"],
+  "round": 0,
+  "edgeCase": "Client đổi trường status của vi phạm bị từ chối; công dân đọc vi phạm biển khác bị từ chối; tab không giữ lease ghi live/* bị từ chối, lease hết hạn thì tab khác chiếm được; seed chạy lại hai lần cho cùng kết quả, đổi catalog version ghi đè.",
+  "firstCheck": "npm run check"
+}
