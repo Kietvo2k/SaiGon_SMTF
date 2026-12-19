@@ -219,3 +219,78 @@ test('scheduler dùng chung: một instance, gắn global cho module không impo
   assert.notEqual(c, a);
   c.dispose();
 });
+
+// ---------- M2-PERF: lịch tích luỹ nextDue += interval, bám lại khi lỡ khung, đo tác vụ ----------
+
+function simulateRaf({ rafHz, cap, seconds = 10 }) {
+  const clock = fakeClock();
+  const capInfo = cap === null ? null : { fps: cap, waitMs: Number.isFinite(cap) ? 1000 / cap : 0 };
+  const scheduler = createFrameScheduler32({ now: () => clock.now(), frameBudgetMs: 0, getCap: () => capInfo });
+  const drawTimes = [];
+  scheduler.add('every-frame', now => { drawTimes.push(now); }, { draw: true });
+  const step = 1000 / rafHz;
+  const frames = Math.round(seconds * rafHz);
+  for (let i = 0; i < frames; i++) { const t = i * step; clock.set(t); scheduler.frame(t); }
+  return drawTimes;
+}
+
+test('nhịp tích luỹ: rAF 60/100/144 Hz với mỗi trần cho FPS thật sát trần (không rơi 25 FPS)', () => {
+  for (const rafHz of [60, 100, 144]) {
+    for (const cap of [Infinity, 120, 60, 30, 15]) {
+      const draws = simulateRaf({ rafHz, cap, seconds: 10 });
+      const expected = Number.isFinite(cap) ? Math.min(cap, rafHz) : rafHz;
+      const fps = draws.length / 10;
+      assert.ok(Math.abs(fps - expected) <= 2, `rAF ${rafHz} Hz, trần ${cap}: fps=${fps} (mong ${expected})`);
+    }
+  }
+});
+
+test('màn 100 Hz, trần 30 FPS: ra 28–30 FPS, không phải 25 FPS như so sánh "đã qua ≥ interval"', () => {
+  const draws = simulateRaf({ rafHz: 100, cap: 30, seconds: 10 });
+  const fps = draws.length / 10;
+  assert.ok(fps >= 28 && fps <= 30.2, `fps=${fps}`);
+  // Với cách cũ: cứ 40 ms mới vẽ (4 nhịp rAF) → 25 FPS.
+  assert.ok(fps > 27, `vẫn ở 25 FPS: fps=${fps}`);
+});
+
+test('lỡ quá một khung (hitch 500 ms): bám lại đồng hồ, không bắn dồn nhiều khung', () => {
+  const clock = fakeClock();
+  const capInfo = { fps: 30, waitMs: 1000 / 30 };
+  const scheduler = createFrameScheduler32({ now: () => clock.now(), frameBudgetMs: 0, getCap: () => capInfo });
+  const draws = [];
+  scheduler.add('every-frame', now => draws.push(now), { draw: true });
+  for (let t = 0; t <= 100; t += 10) { clock.set(t); scheduler.frame(t); }
+  for (let t = 600; t <= 1000; t += 10) { clock.set(t); scheduler.frame(t); }
+  // Mất 500 ms: ~15–17 lần vẽ trong 1 s thực, không phải 30.
+  assert.ok(draws.length >= 14 && draws.length <= 19, `draws=${draws.length}`);
+  const after = draws.filter(t => t >= 600);
+  assert.equal(after[0], 600);
+  // Sau hitch không có hai lần vẽ liên tiếp sát nhau (bắn dồn để bù khung lỡ).
+  for (let i = 1; i < after.length; i++) {
+    assert.ok(after[i] - after[i - 1] >= 25, `bắn dồn: gap=${after[i] - after[i - 1]} tại t=${after[i]}`);
+  }
+});
+
+test('stats(): FPS, p95, tác vụ nặng nhất; performance.mark/measure cho tác vụ có tên', () => {
+  const clock = fakeClock();
+  const scheduler = createFrameScheduler32({ now: () => clock.now(), frameBudgetMs: 0, getCap: () => null });
+  scheduler.add('every-frame', () => {}, { draw: true, name: 'vẽ' });
+  const step = 1000 / 60;
+  for (let i = 0; i <= 120; i++) { const t = i * step; clock.set(t); scheduler.frame(t); }
+  const stats = scheduler.stats();
+  assert.ok(Math.abs(stats.fps - 60) < 1, `fps=${stats.fps}`);
+  assert.ok(Math.abs(stats.p95FrameMs - step) < 0.5, `p95=${stats.p95FrameMs}`);
+  assert.equal(stats.tasks['vẽ'].count, 121);
+  const busy = ms => { const end = performance.now() + ms; while (performance.now() < end) { /* bận */ } };
+  scheduler.mark('sim', () => busy(4));
+  scheduler.mark('camera', () => busy(0.5));
+  assert.equal(performance.getEntriesByName('perf32:sim').length, 1, 'có measure perf32:sim');
+  assert.equal(performance.getEntriesByName('perf32:camera').length, 1, 'có measure perf32:camera');
+  const after = scheduler.stats();
+  assert.ok(after.tasks.sim.avgMs >= 3.5, `sim=${after.tasks.sim.avgMs}`);
+  assert.equal(after.tasks.camera.count, 1);
+  assert.equal(after.heaviestTask.name, 'sim');
+  scheduler.resetStats();
+  assert.equal(scheduler.stats().drawCount, 0);
+  assert.deepEqual(scheduler.stats().tasks, {});
+});

@@ -396,8 +396,11 @@ export function installScenarios32(app, { THREE = null, nodeMap = [], routing = 
 // Các hàm thuần ở đây để test Node gọi trực tiếp; vòng vẽ (webgpu-materials-24.js) gọi qua smartMod.
 // CHỈ chạy khi có app=smart (vòng vẽ bọc trong isSmart32); không đổi hành vi 31A cổ điển.
 
-export const SMART_FPS_DEFAULT_32 = 30;   // trần FPS mặc định khi app=smart
+export const SMART_FPS_HIGH_DEFAULT_32 = Infinity; // High mặc định không trần (vẽ mỗi rAF)
+export const SMART_FPS_LITE_32 = 30;      // trần FPS của preset Lite
 export const SMART_FPS_IDLE_32 = 15;      // trần FPS khi không thao tác 60 s hoặc bật tiết kiệm
+export const SMART_FPS_PARAM_CHOICES_32 = Object.freeze([60, 120]); // trần High tuỳ chọn qua ?fps=
+export const SMART_FPS_DEFAULT_32 = SMART_FPS_LITE_32; // giữ tên cũ: trần mặc định của Lite
 export const SMART_IDLE_MS_32 = 60000;    // không thao tác chuột/phím 60 s → hạ FPS
 export const SMART_DT_CLAMP_32 = 0.25;    // giữ kẹp dt của city-traffic-31.js
 export const SMART_HIDDEN_STEP_MS_32 = 1000; // nhịp chạy sim khi tab ẩn
@@ -405,10 +408,21 @@ export const SMART_SLOW_TICK_MS_32 = 1000;  // nhịp chậm (đồng hồ/heat)
 export const SMART_SAVE_KEY_32 = 'citylab.32i.resourceSaver';
 export const SMART_SAVE_LABEL_32 = 'Tiết kiệm tài nguyên';
 
-// Trần FPS: mặc định 30; bật tiết kiệm hoặc không thao tác ≥ 60 s → 15. Trả về {fps, waitMs}.
-export function smartFpsCap32({ savePower = false, idleMs = 0 } = {}) {
-  const cap = (savePower || idleMs >= SMART_IDLE_MS_32) ? SMART_FPS_IDLE_32 : SMART_FPS_DEFAULT_32;
-  return { fps: cap, waitMs: 1000 / cap };
+// Đọc ?fps= cho High: chỉ nhận 60 hoặc 120; giá trị khác bị bỏ qua (về mặc định không trần).
+export function parseSmartFpsParam32(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const fps = Number(value);
+  return SMART_FPS_PARAM_CHOICES_32.includes(fps) ? fps : null;
+}
+
+// Trần FPS theo preset: High mặc định không trần (hoặc ?fps=60|120), Lite 30,
+// bật tiết kiệm hoặc không thao tác ≥ 60 s → 15. Trả về {fps, waitMs}; fps = Infinity khi không trần.
+export function smartFpsCap32({ preset = 'high', fpsParam = null, savePower = false, idleMs = 0 } = {}) {
+  let fps;
+  if (savePower || idleMs >= SMART_IDLE_MS_32) fps = SMART_FPS_IDLE_32;
+  else if (preset === 'lite') fps = SMART_FPS_LITE_32;
+  else fps = parseSmartFpsParam32(fpsParam) ?? SMART_FPS_HIGH_DEFAULT_32;
+  return { fps, waitMs: Number.isFinite(fps) ? 1000 / fps : 0 };
 }
 
 // dt khung: tính dt THỰC từ lần vẽ trước, kẹp 0,25 s (giữ kẹp của city-traffic-31.js) để sim không chậm
@@ -508,23 +522,51 @@ export function installResourceSaver32(app, { root = (typeof document !== 'undef
   return { enabled: () => on, set: apply, dispose() { input.removeEventListener('change', onChange); if (section && section.remove) section.remove(); } };
 }
 
-import { createResourceWatch32, resourceSample32, RESOURCE_LIMITS_32 } from './resource-monitor-32.js?v=32a';
+import { createResourceWatch32, resourceSample32, resourceOver32, RESOURCE_LIMITS_32, RESOURCE_WINDOW_MS_32 } from './resource-monitor-32.js?v=32a';
 export { createResourceWatch32, resourceSample32, resourceOver32, resourceUnder32, RESOURCE_LIMITS_32 } from './resource-monitor-32.js?v=32a';
 
-// Giám sát tài nguyên: mỗi 1 s đo CPU (mật độ long-task), GPU proxy (thời gian khung so ngân sách
-// của FPS trần), RAM (performance.memory). Vượt ngưỡng 3 s liên tiếp → TỰ bật "Tiết kiệm tài nguyên";
-// về dưới ngưỡng − 5 điểm trong 5 s → tự tắt (chỉ tắt nếu chính monitor bật, không cưỡng công tắc thủ công).
+// Giám sát tài nguyên: mỗi 1 s đo CPU (tổng thời lượng long-task trong cửa sổ 2 s), GPU proxy
+// (thời gian khung so ngân sách của FPS trần), RAM (performance.memory). Vượt ngưỡng liên tục 3 s →
+// TỰ bật "Tiết kiệm tài nguyên"; về dưới ngưỡng − 5 điểm liên tục 5 s → tự tắt (chỉ tắt nếu chính
+// monitor bật, không cưỡng công tắc thủ công). High không tự bật trong 15 s đầu sau renderer-ready;
+// người dùng chọn High thủ công thì không tự hạ, chỉ hiện gợi ý.
 // CHỈ chạy khi app=smart (webgpu-materials-24.js gọi trong nhánh isSmart32).
 export function installResourceMonitor32(app, { root = (typeof document !== 'undefined' ? document : null),
   saver = null, capFpsOf = () => 30, storage = (typeof localStorage !== 'undefined' ? localStorage : null),
-  intervalMs = 1000, log = (m => console.info(m)) } = {}) {
+  intervalMs = 1000, windowMs = RESOURCE_WINDOW_MS_32, warmupMs = 15000,
+  presetOf = () => 'high', manualHigh = false,
+  eventTarget = (typeof window !== 'undefined' ? window : null),
+  now = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()),
+  log = (m => console.info(m)) } = {}) {
+  let readyAt = null;
+  const onReady = () => { readyAt = now(); };
+  if (eventTarget && typeof eventTarget.addEventListener === 'function') {
+    try { eventTarget.addEventListener('citylab:renderer-ready', onReady, { once: true }); } catch { try { eventTarget.addEventListener('citylab:renderer-ready', onReady); } catch { /* bỏ qua */ } }
+  }
+  const currentPreset = () => { try { return presetOf() || 'high'; } catch { return 'high'; } };
+  // Chưa có renderer-ready: đang nạp/biên dịch pipeline (mọi preset) → chưa giám sát tự bật.
+  // Sau renderer-ready: High chờ thêm 15 s (biên dịch pipeline) rồi mới xét; Lite xét ngay.
+  const isWarmup = () => {
+    if (readyAt === null) return true;
+    if (currentPreset() !== 'high') return false;
+    return (now() - readyAt) < warmupMs;
+  };
+  let autoSet = false, saveActivations = 0, suggestCount = 0;
+  let hint = null;
   const watch = createResourceWatch32({
     autoPersist: storage,
-    onSave: () => { autoSet = true; if (saver && typeof saver.set === 'function' && !saver.enabled()) saver.set(true); },
+    isWarmup,
+    canAutoSave: () => !manualHigh,
+    onSuggest: () => { suggestCount++; if (hint) hint.hidden = false; },
+    onSave: () => {
+      const alreadyOn = !!(saver && typeof saver.enabled === 'function' && saver.enabled());
+      if (alreadyOn) { autoSet = false; return; }
+      autoSet = true; saveActivations++;
+      if (saver && typeof saver.set === 'function') saver.set(true);
+    },
     onNormal: () => { if (autoSet) { autoSet = false; if (saver && typeof saver.set === 'function' && saver.enabled()) saver.set(false); } }
   });
-  let autoSet = false;
-  let longTasks = 0, frames = 0, frameMs = 0, lastFrame = null;
+  let longTasks = [], frames = 0, frameMs = 0, lastFrame = null;
   const host = root && root.querySelector ? root.querySelector('#smartHud32') : null;
   const banner = host && root.createElement ? root.createElement('p') : null;
   if (banner) {
@@ -535,39 +577,81 @@ export function installResourceMonitor32(app, { root = (typeof document !== 'und
     banner.hidden = true;
     host.append(banner);
   }
-  // Long-task: > 50 ms liên tục — đại lượng JS đo được gần nhất của tải luồng chính.
+  if (host && root.createElement) {
+    hint = root.createElement('p');
+    hint.className = 'save-hint';
+    hint.setAttribute('role', 'status');
+    hint.textContent = 'Tài nguyên máy đang cao — bạn đang chọn High thủ công. Cân nhắc bật Tiết kiệm tài nguyên.';
+    hint.style.cssText = 'margin:.4em 0;padding:.4em .6em;border-radius:6px;background:#1f3a4a;color:#cfe9f7;font:12px system-ui;';
+    hint.hidden = true;
+    host.append(hint);
+  }
+  // Long-task: > 50 ms — đo TỔNG thời lượng trong cửa sổ 2 s (không phải đếm × 20).
   let observer = null;
   if (typeof PerformanceObserver === 'function') {
-    try { observer = new PerformanceObserver(list => { longTasks += list.getEntries().length; }); observer.observe({ entryTypes: ['longtask'] }); } catch { observer = null; }
+    try {
+      observer = new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          const duration = Number(entry.duration);
+          if (!Number.isFinite(duration) || duration <= 0) continue;
+          const start = Number(entry.startTime);
+          longTasks.push({ start: Number.isFinite(start) ? start : now(), duration });
+        }
+      });
+      observer.observe({ entryTypes: ['longtask'] });
+    } catch { observer = null; }
   }
+  const longTaskMsInWindow = t => {
+    const cutoff = t - windowMs;
+    let sum = 0;
+    const kept = [];
+    for (const item of longTasks) {
+      const end = item.start + item.duration;
+      if (end <= cutoff) continue;
+      kept.push(item);
+      const overlap = Math.min(end, t) - Math.max(item.start, cutoff);
+      if (overlap > 0) sum += overlap;
+    }
+    longTasks = kept;
+    return sum;
+  };
   // Thời gian khung trung bình (đại lượng thay cho GPU vì JS không đọc được mức dùng GPU).
   // M2-LOOP: đo trên scheduler khung chung (tầng every-frame), không mở rAF riêng.
-  const onFrame = now => {
-    if (lastFrame !== null) { frames++; frameMs += now - lastFrame; }
-    lastFrame = now;
+  const onFrame = frameNow => {
+    if (lastFrame !== null) { frames++; frameMs += Math.max(0, frameNow - lastFrame); }
+    lastFrame = frameNow;
   };
   const scheduler = globalThis.__smtfFrameScheduler32;
   let stopFrame = scheduler && typeof scheduler.add === 'function' ? scheduler.add('every-frame', onFrame) : null;
   const timer = typeof setInterval === 'function' ? setInterval(() => {
+    const t = now();
+    let capFps = 30;
+    try { capFps = capFpsOf(); } catch { capFps = 30; }
     const sample = resourceSample32({
       heapUsed: typeof performance !== 'undefined' && performance.memory ? performance.memory.usedJSHeapSize : 0,
       heapLimit: typeof performance !== 'undefined' && performance.memory ? performance.memory.jsHeapSizeLimit : 0,
-      longTasksPerSec: longTasks,
+      longTaskMs: longTaskMsInWindow(t),
+      windowMs,
       frameMs: frames > 0 ? frameMs / frames : 0,
-      capFps: capFpsOf()
+      capFps
     });
-    longTasks = 0; frames = 0; frameMs = 0;
-    const mode = watch.tick(sample);
+    frames = 0; frameMs = 0;
+    const mode = watch.tick(sample, intervalMs);
     if (banner) banner.hidden = mode !== 'save';
+    if (hint && (mode === 'save' || !resourceOver32(sample, RESOURCE_LIMITS_32))) hint.hidden = true;
     return mode;
   }, intervalMs) : 0;
   return {
     watch, mode: () => watch.mode(), limits: RESOURCE_LIMITS_32,
+    isWarmup,
+    stats: () => ({ saveActivations, suggestCount, autoSet, warmup: isWarmup(), manualHigh: !!manualHigh, readyAt }),
     dispose() {
       if (timer) clearInterval(timer);
       if (typeof stopFrame === 'function') stopFrame();
       if (observer) observer.disconnect();
       if (banner && banner.remove) banner.remove();
+      if (hint && hint.remove) hint.remove();
+      if (eventTarget && typeof eventTarget.removeEventListener === 'function') { try { eventTarget.removeEventListener('citylab:renderer-ready', onReady); } catch { /* bỏ qua */ } }
     }
   };
 }

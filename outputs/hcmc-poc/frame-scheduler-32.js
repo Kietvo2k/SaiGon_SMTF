@@ -1,15 +1,20 @@
-// M2-LOOP — scheduler khung duy nhất cho vòng vẽ 3D.
+// M2-LOOP + M2-PERF — scheduler khung duy nhất cho vòng vẽ 3D.
 // Thuần JS, không đụng DOM: đồng hồ và trạng thái tab ẩn truyền qua tham số để test bằng đồng hồ giả.
 // Tầng tác vụ:
 //   - 'every-frame': chạy mỗi khung (trừ khi tab ẩn: hạ còn 1 Hz);
 //   - 'hz:N'       : chạy mỗi 1000/N ms (tab ẩn: giãn khoảng × hiddenIntervalScale);
 //   - 'idle'       : chạy khi còn ngân sách frameBudgetMs trong khung.
 // Tác vụ đăng ký thêm { draw: true } (vòng vẽ chính) chịu trần FPS từ getCap().
+// M2-PERF: lịch tích luỹ nextDue += interval (bám lại khi lỡ quá một khung) để trần 30 FPS trên
+// màn 100 Hz cho ra 28–30 FPS thay vì 25 FPS; đo từng tác vụ bằng performance.mark/measure và
+// cung cấp stats() cho window.__perf32.summary().
 
 export const FRAME_SCHEDULER_32_VERSION = 'frame-scheduler-32a';
 export const DEFAULT_FRAME_BUDGET_MS_32 = 6;
 export const HIDDEN_EVERY_FRAME_MS_32 = 1000;
 export const HIDDEN_INTERVAL_SCALE_32 = 4;
+export const PERF_RING_32 = 240;   // số mẫu giữ lại cho thống kê FPS/p95/tác vụ
+const TIME_EPS_MS = 1e-6;
 
 const HZ_LEVEL_RE = /^hz:(\d+(?:\.\d+)?)$/;
 
@@ -23,6 +28,14 @@ function parseLevel(level) {
     }
   }
   throw new RangeError(`frame-scheduler-32: tầng không hợp lệ "${String(level)}" (dùng every-frame, hz:N hoặc idle)`);
+}
+
+const roundMs = value => Math.round(value * 1000) / 1000;
+
+function percentileSorted(sorted, p) {
+  if (!sorted.length) return null;
+  const rank = Math.ceil((p / 100) * sorted.length);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))];
 }
 
 export function createFrameScheduler32(options = {}) {
@@ -39,12 +52,18 @@ export function createFrameScheduler32(options = {}) {
     ? options.onError
     : (error, info) => { if (typeof console !== 'undefined' && typeof console.warn === 'function') console.warn(`[frame-scheduler-32] tác vụ ${info.level} lỗi:`, error); };
   const onDispose = typeof options.onDispose === 'function' ? options.onDispose : null;
+  const perfClock = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  const perfApi = (typeof performance !== 'undefined' && typeof performance.mark === 'function' && typeof performance.measure === 'function') ? performance : null;
 
   const tasks = new Map();
+  const taskSamples = new Map();   // tên tác vụ → mảng thời lượng (ms), vòng PERF_RING_32
+  const drawTimes = [];            // mốc đồng hồ khung của các lần vẽ, vòng PERF_RING_32
   let nextId = 1;
   let disposed = false;
   let lastTick = null;
   let lastDraw = null;
+  let nextDue = null;
+  let lastInterval = null;
   let hiddenState = false;
 
   function reportError(error, level) {
@@ -53,6 +72,43 @@ export function createFrameScheduler32(options = {}) {
 
   function callTask(task, timestamp, info) {
     try { task.fn(timestamp, info); } catch (error) { reportError(error, task.level); }
+  }
+
+  function pushRing(list, value) {
+    list.push(value);
+    if (list.length > PERF_RING_32) list.shift();
+  }
+
+  function recordTask(name, duration) {
+    let list = taskSamples.get(name);
+    if (!list) { list = []; taskSamples.set(name, list); }
+    pushRing(list, duration);
+  }
+
+  // Chạy fn, đo thời lượng; nếu có tên thì thêm performance.mark/measure (tự dọn entry cũ để bộ đệm không phình).
+  function runMeasured(name, fn, timestamp = null) {
+    const prefix = `perf32:${name}`;
+    const startMark = `${prefix}:start`, endMark = `${prefix}:end`;
+    const start = perfClock();
+    if (perfApi) {
+      try {
+        perfApi.clearMarks(startMark); perfApi.clearMarks(endMark); perfApi.clearMeasures(prefix);
+        perfApi.mark(startMark);
+      } catch { /* bỏ qua lỗi API đo */ }
+    }
+    try {
+      return fn();
+    } finally {
+      const duration = Math.max(0, perfClock() - start);
+      if (perfApi) {
+        try {
+          perfApi.mark(endMark);
+          perfApi.measure(prefix, startMark, endMark);
+        } catch { /* bỏ qua lỗi API đo */ }
+      }
+      recordTask(name, duration);
+      if (timestamp !== null) pushRing(drawTimes, timestamp);
+    }
   }
 
   function capWaitMs() {
@@ -81,14 +137,37 @@ export function createFrameScheduler32(options = {}) {
 
     let drawDue = false;
     let drawDt = 0;
+    let interval = 0;
     if (hasDraw) {
-      let interval = capWaitMs();
+      interval = capWaitMs();
       if (hiddenState) interval = Math.max(interval, hiddenEveryFrameMs);
-      drawDue = interval <= 0 || lastDraw === null || (t - lastDraw) >= interval - 1;
+      if (interval <= 0) {
+        // Không trần (High mặc định): vẽ mỗi rAF.
+        drawDue = true;
+        nextDue = null;
+        lastInterval = null;
+      } else {
+        if (lastDraw === null) {
+          // Khung đầu (hoặc sau khi bỏ trần): vẽ ngay rồi neo lịch theo khung này.
+          nextDue = t;
+          lastInterval = interval;
+        } else if (lastInterval !== interval) {
+          // Đổi trần (preset/tiết kiệm/rảnh/tab ẩn): neo lại theo lần vẽ trước để không bắn dồn.
+          nextDue = lastDraw + interval;
+          lastInterval = interval;
+        }
+        if (t + TIME_EPS_MS >= nextDue) {
+          drawDue = true;
+          nextDue += interval;
+          // Lỡ quá một khung (hitch, tab vừa hiện): bỏ phần dồn, bám lại đồng hồ từ khung hiện tại.
+          if (t - nextDue >= interval - TIME_EPS_MS) nextDue = t + interval;
+        }
+      }
       if (drawDue) {
         const delta = lastDraw === null ? 0 : (t - lastDraw) / 1000;
         drawDt = Math.min(drawDtClampS, Math.max(0, delta));
         lastDraw = t;
+        if (interval > 0) lastInterval = interval;
       }
     }
     const info = { rawDt, draw: drawDue, drawDt, hidden: hiddenState };
@@ -99,12 +178,14 @@ export function createFrameScheduler32(options = {}) {
       if (task.draw) {
         if (!drawDue) continue;
         task.lastRun = t;
-        callTask(task, t, info);
+        if (task.name) runMeasured(task.name, () => callTask(task, t, info), t);
+        else { pushRing(drawTimes, t); callTask(task, t, info); }
         continue;
       }
       if (hiddenState && task.lastRun !== null && t - task.lastRun < hiddenEveryFrameMs) continue;
       task.lastRun = t;
-      callTask(task, t, info);
+      if (task.name) runMeasured(task.name, () => callTask(task, t, info));
+      else callTask(task, t, info);
     }
 
     // 2. hz:N (lần đầu chỉ lấy mốc; tab ẩn giãn khoảng × hiddenIntervalScale).
@@ -112,10 +193,11 @@ export function createFrameScheduler32(options = {}) {
       if (task.kind !== 'hz' || !tasks.has(task.id)) continue;
       if (task.lastRun === null) { task.lastRun = t; continue; }
       const base = 1000 / task.hz;
-      const interval = hiddenState ? base * hiddenIntervalScale : base;
-      if (t - task.lastRun >= interval - 0.5) {
+      const taskInterval = hiddenState ? base * hiddenIntervalScale : base;
+      if (t - task.lastRun >= taskInterval - 0.5) {
         task.lastRun = t;
-        callTask(task, t, info);
+        if (task.name) runMeasured(task.name, () => callTask(task, t, info));
+        else callTask(task, t, info);
       }
     }
 
@@ -125,7 +207,8 @@ export function createFrameScheduler32(options = {}) {
         if (task.kind !== 'idle' || !tasks.has(task.id)) continue;
         if (now() - budgetStart >= frameBudgetMs) break;
         task.lastRun = t;
-        callTask(task, t, info);
+        if (task.name) runMeasured(task.name, () => callTask(task, t, info));
+        else callTask(task, t, info);
       }
     }
   }
@@ -136,10 +219,57 @@ export function createFrameScheduler32(options = {}) {
     const parsed = parseLevel(level);
     const task = {
       id: nextId++, kind: parsed.kind, hz: parsed.hz, level,
+      name: taskOptions && typeof taskOptions.name === 'string' && taskOptions.name.trim() ? taskOptions.name.trim() : null,
       fn, draw: !!(taskOptions && taskOptions.draw), lastRun: null
     };
     tasks.set(task.id, task);
     return () => { tasks.delete(task.id); };
+  }
+
+  // Đo một tác vụ con (sim, nhãn, camera, vẽ) bằng performance.mark/measure và ghi vào thống kê.
+  function mark(name, fn) {
+    if (disposed || typeof fn !== 'function') return typeof fn === 'function' ? fn() : undefined;
+    return runMeasured(String(name || 'task'), fn);
+  }
+
+  function stats() {
+    const tasksOut = {};
+    let heaviestTask = null;
+    for (const [name, samples] of taskSamples) {
+      if (!samples.length) continue;
+      const sorted = [...samples].sort((a, b) => a - b);
+      const total = samples.reduce((sum, value) => sum + value, 0);
+      const entry = {
+        count: samples.length,
+        avgMs: roundMs(total / samples.length),
+        p95Ms: roundMs(percentileSorted(sorted, 95)),
+        maxMs: roundMs(sorted[sorted.length - 1])
+      };
+      tasksOut[name] = entry;
+      if (!heaviestTask || entry.p95Ms > heaviestTask.p95Ms || (entry.p95Ms === heaviestTask.p95Ms && entry.avgMs > heaviestTask.avgMs)) {
+        heaviestTask = { name, ...entry };
+      }
+    }
+    const intervals = [];
+    for (let i = 1; i < drawTimes.length; i++) intervals.push(Math.max(0, drawTimes[i] - drawTimes[i - 1]));
+    const sortedIntervals = [...intervals].sort((a, b) => a - b);
+    const span = drawTimes.length >= 2 ? drawTimes[drawTimes.length - 1] - drawTimes[0] : 0;
+    const fps = drawTimes.length >= 2 && span > 0 ? roundMs(((drawTimes.length - 1) * 1000) / span) : null;
+    const p95FrameMs = intervals.length ? roundMs(percentileSorted(sortedIntervals, 95)) : null;
+    return {
+      fps,
+      p95FrameMs,
+      p95Ms: p95FrameMs,
+      slowFrames: intervals.filter(value => value > 100).length,
+      drawCount: drawTimes.length,
+      heaviestTask,
+      tasks: tasksOut
+    };
+  }
+
+  function resetStats() {
+    taskSamples.clear();
+    drawTimes.length = 0;
   }
 
   function configure(patch = {}) {
@@ -162,7 +292,7 @@ export function createFrameScheduler32(options = {}) {
   }
 
   return {
-    add, configure, dispose, frame,
+    add, configure, dispose, frame, mark, stats, resetStats,
     get disposed() { return disposed; },
     get hidden() { return hiddenState; },
     taskCount() { return tasks.size; },
