@@ -1,0 +1,119 @@
+{
+  "base": "http://127.0.0.1:8877",
+  "routes": [
+    {
+      "path": "/",
+      "finalPath": "/",
+      "title": "SaiGon SMTF · Trung tâm điều hành giao thông khu Bắc",
+      "desktopTextLen": 400,
+      "desktopShot": {
+        "name": "trang-chu-desktop-1440.png",
+        "bytes": 55831
+      },
+      "mobile": {
+        "bottomNav": true,
+        "asideHidden": true,
+        "overflowX": 0
+      },
+      "mobileShot": {
+        "name": "trang-chu-mobile-375.png",
+        "bytes": 40956
+      }
+    },
+    {
+      "path": "/citizen",
+      "finalPath": "/citizen",
+      "title": "SaiGon SMTF · Trung tâm điều hành giao thông khu Bắc",
+      "desktopTextLen": 400,
+      "desktopShot": {
+        "name": "cong-dan-desktop-1440.png",
+        "bytes": 55408
+      },
+      "mobile": {
+        "bottomNav": true,
+        "asideHidden": true,
+        "overflowX": 0
+      },
+      "mobileShot": {
+        "name": "cong-dan-mobile-375.png",
+        "bytes": 40571
+      }
+    },
+    {
+      "path": "/officer",
+      "finalPath": "/officer",
+      "title": "SaiGon SMTF · Trung tâm điều hành giao thông khu Bắc",
+      "desktopTextLen": 308,
+      "desktopShot": {
+        "name": "can-bo-desktop-1440.png",
+        "bytes": 35412
+      },
+      "mobile": {
+        "bottomNav": true,
+        "asideHidden": true,
+        "overflowX": 0
+      },
+      "mobileShot": {
+        "name": "can-bo-mobile-375.png",
+        "bytes": 24434
+      }
+    },
+    {
+      "path": "/admin",
+      "finalPath": "/admin",
+      "title": "SaiGon SMTF · Trung tâm điều hành giao thông khu Bắc",
+      "desktopTextLen": 250,
+      "desktopShot": {
+        "name": "quan-tri-desktop-1440.png",
+        "bytes": 32514
+      },
+      "mobile": {
+        "bottomNav": true,
+        "asideHidden": true,
+        "overflowX": 0
+      },
+      "mobileShot": {
+        "name": "quan-tri-mobile-375.png",
+        "bytes": 21433
+      }
+    },
+    {
+      "path": "/3d",
+      "finalPath": "/3d",
+      "title": "SaiGon SMTF · Trung tâm điều hành giao thông khu Bắc",
+      "desktopTextLen": 312,
+      "desktopShot": {
+        "name": "ban-do-3d-desktop-1440.png",
+        "bytes": 36915
+      },
+      "mobile": {
+        "bottomNav": true,
+        "asideHidden": true,
+        "overflowX": 0
+      },
+      "mobileShot": {
+        "name": "ban-do-3d-mobile-375.png",
+        "bytes": 25891
+      }
+    },
+    {
+      "redirectCitizen": "/citizen",
+      "redirectOfficer": "/officer",
+      "englishSwitched": true,
+      "darkOn": true
+    }
+  ],
+  "routeTextOk": {
+    "/": true,
+    "/citizen": true,
+    "/officer": true,
+    "/admin": true,
+    "/3d": true
+  },
+  "route3dLink": "/hcmc-poc/webgpu-materials-24.html?v=32a&app=smart&region=bac",
+  "redirectCitizen": "/citizen",
+  "redirectOfficer": "/officer",
+  "englishSwitched": true,
+  "darkOn": true,
+  "consoleErrors": []
+}
