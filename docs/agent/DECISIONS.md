@@ -1,5 +1,25 @@
 # Quyết định đã chốt — Smart Traffic khu Bắc (SaiGon SMTF)
 
+## Quyết định ngày 19/12/2026 (hiện hành)
+
+Chi tiết và các lát thực hiện nằm trong [kế hoạch 12/2026](PLAN-2026-12.md). Mục này thay phần hạ tầng của quyết định 18/11 bên dưới.
+
+- Chỉ dùng Vercel Hobby (build từ GitHub) và Firebase gói Spark. Bỏ Cloudflare Pages. FastAPI/SQLite chuyển vào tag lưu trữ.
+- Lưu trữ: Firestore giữ hồ sơ; Realtime Database giữ trạng thái sống, lệnh/ack và khoá trạm.
+- Chuyển trạng thái nhạy cảm chạy trên Vercel Function. Dev, test và Docker dùng Firebase Emulator.
+- `shared/catalog` là nguồn duy nhất của dữ liệu dùng chung, sinh code TypeScript. Luật nghiệp vụ viết một lần trong `shared/rules`.
+- Vòng đời vi phạm theo một máy trạng thái chung. Mọi bộ đếm là truy vấn.
+- Đồng bộ: snapshot cộng sự kiện có `seq`; lệnh có `command_id` và ack; mỗi lúc một tab 3D giữ quyền trạm.
+- 3D giữ three.js và sửa gốc nguyên nhân lag.
+  - Lite ≥ 30 FPS trên i3 đời 6 dòng U, High ≥ 50 FPS trên RTX 3060.
+  - Lite được cắt độ phân giải, số xe hiển thị và chỉ tải khu Bắc; không cắt camera.
+  - Toàn bộ bản public ≤ 80 MB.
+- Web 2D là một SPA có router (`/citizen`, `/officer`, `/admin`, `/3d`), dùng Tailwind + shadcn và MapLibre với PMTiles khu Bắc tự host.
+- Thêm 4 nhóm tính năng: hồ sơ công dân, bản đồ và dự báo kẹt, nộp phạt VietQR cục bộ, cán bộ đăng ký và duyệt.
+- Chủ repo làm phần sửa và nâng cấp. Bạn của chủ repo train mô hình và nối dịch vụ ngoài qua khe ONNX và các cổng `RouteProvider`, `PaymentQR`, `Notifier`, `Assistant`.
+- `AGENTS.md` là lối vào duy nhất cho mọi agent. Docs cũ và log chuyển vào tag lưu trữ để đỡ tốn quota.
+- Thứ tự: M0 dọn → M1 nền đồng bộ → M2 3D song song M3 web → M4 khe cắm → M5 phát hành.
+
 ## Quyết định ngày 18/11/2026 cho public v1
 
 - Ba trải nghiệm đi từ một landing page trên Vercel. Cloudflare Pages Free phục vụ dữ liệu tĩnh. Toàn bộ luồng demo công khai chạy trong trình duyệt bằng dữ liệu mẫu riêng mỗi hồ sơ. Docker dành cho chạy cục bộ khi cần.
