@@ -3,6 +3,7 @@
 import { SIGNAL_PLAN_32 } from './signal-plan-32.js?v=32c';
 import { createTrafficGeometry31 } from './city-traffic-sim-31.js?v=32c';
 import { buildJunctionLayout32, junctionPlacements32 } from './junction-layout-32.js?v=32c';
+import { getSharedFrameScheduler32 } from './frame-scheduler-32.js?v=32a';
 export const SIGNALS_32_VERSION = 'signals-32b';
 // Vạch dừng sơn trắng ngang mỗi làn tiếp cận nút đèn, đặt đúng vị trí dừng của mô phỏng (L − Rz).
 const STOP_LINE_DEPTH_32 = 0.45;   // m: bề dày vạch
@@ -309,8 +310,12 @@ export function installSignals32(app, { nodeMap = [], cameras = [], THREE = null
     cameras, camera: app.camera, getViewportH: () => app.renderer?.domElement?.clientHeight || (typeof innerHeight === 'number' ? innerHeight : 900)
   });
   signals.layout = layout;
-  const tick = () => { signals.update(traffic.sim.counters.t); requestAnimationFrame(tick); };
+  // M2-LOOP: chạy trên scheduler khung chung (tầng every-frame), không mở rAF riêng.
+  const tick = () => { signals.update(traffic.sim.counters.t); };
+  const stopTick = getSharedFrameScheduler32().add('every-frame', tick);
   tick();
+  const disposeSignals = signals.dispose.bind(signals);
+  signals.dispose = () => { stopTick(); disposeSignals(); };
   app.registerSmartModule32('signals', signals);
   return signals;
 }
