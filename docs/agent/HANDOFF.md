@@ -1,32 +1,26 @@
-# Bàn giao hiện hành SaiGon SMTF
+# Bàn giao SaiGon SMTF
 
-**Mốc khảo sát:** `3f8e31e` · **Đích triển khai:** `public-demo-v1` · **Mốc bàn giao cho hai nhánh:** `smtf-public-demo-handoff-v1`.
+**Nguồn hiện trạng:** [PLAN-2026-12](PLAN-2026-12.md) và các thư mục `tasks/<ID>/`. Bàn giao không chép lại trạng thái chi tiết; khi cần biết lát nào đang làm, đã xong hay còn nợ gì, đọc kế hoạch §9–§12 và `tasks/<ID>/STATUS.md` của từng lát.
 
 ## Đọc trước khi tiếp tục
 
-Từ `M0-AGENTS`, nguồn chỉ dẫn chung là [AGENTS.md](../../AGENTS.md). Brief của lát nằm trong git tại `tasks/<ID>/brief.json` và `tasks/<ID>/BRIEF.md`; nhận việc bằng `npm run agent:start <ID>` và kiểm bằng `npm run check`. Preflight vẫn rơi về `work/smtf-agent/briefs/<ID>.json` cho brief cũ, biên nhận và kết quả vẫn ghi trong `work/smtf-agent/`.
+Từ `M0-AGENTS`, nguồn chỉ dẫn chung là [AGENTS.md](../../AGENTS.md). Mỗi lát có `tasks/<ID>/BRIEF.md`, `tasks/<ID>/brief.json` và `tasks/<ID>/STATUS.md` (nếu đã làm). Nhận việc bằng `npm run agent:start <ID>` và kiểm bằng `npm run check`. Preflight ghi receipt, kết quả trong `work/smtf-agent/`; brief cũ chỉ còn trong `work/smtf-agent/briefs/<ID>.json` là đường rơi tương thích.
 
-1. Đọc [đặc tả](PUBLIC-DEMO-SPEC.md), [hợp đồng UI–lõi](CONTRACT-PUBLIC-DEMO.md) và [quy tắc](RULES.md). Xem [quyết định mới nhất](DECISIONS.md) khi một tài liệu cũ diễn giải khác.
-2. Mở `work/smtf-agent/ledger.md` của worktree, tìm ID đang làm, số vòng đã dùng và SHA ứng viên gần nhất. Nếu nhận việc mới, đối chiếu nhánh, thư mục và SHA với brief của điều phối viên. Lệnh preflight nằm trong [quy tắc](RULES.md).
-3. Khi khôi phục sau compact hoặc đổi agent, đọc lại brief và tệp kết quả của vòng trước. Tiếp tục từ lần kiểm chưa đạt, tránh lặp lại việc đã nghiệm thu. Cập nhật ledger trong lần bàn giao kế tiếp.
+1. Đọc [PLAN-2026-12](PLAN-2026-12.md) mục 0 và mục 11, rồi [đặc tả v2](PUBLIC-DEMO-SPEC.md), [hợp đồng v2](CONTRACT-PUBLIC-DEMO.md) và [quy tắc điều phối](RULES.md). Xem [quyết định mới nhất](DECISIONS.md) khi một tài liệu cũ diễn giải khác.
+2. Chọn lát trong bảng §9 của kế hoạch; đọc `tasks/<ID>/BRIEF.md` và `tasks/<ID>/STATUS.md` nếu đã có. Mỗi brief chỉ rõ phạm vi ghi, việc cần làm và nghiệm thu.
+3. Khi khôi phục sau compact hoặc đổi agent, đọc lại brief và trạng thái của lát vòng trước. Tiếp tục từ lần kiểm chưa đạt, tránh lặp lại việc đã nghiệm thu.
 
-## Hiện trạng và bằng chứng
+## Mốc hiện tại
 
-| Phần | Đã kiểm trên mốc khảo sát | Việc kế tiếp |
-|---|---|---|
-| Lõi | Node 264 test. 31A có hash hồi quy `c05ce91e`. Đã kiểm cấp đồ thị có hướng cho năm ứng viên nút Bắc. | Kiểm cấp làn, đầu đèn, cao độ và chụp từng hướng. Hoàn thành định tuyến đích, giảm kẹt và đối chứng nhiều seed. |
-| Web | Typecheck và 64 test. Hai trang React còn dùng host API cục bộ. | Đổi sang hợp đồng adapter chung với transport local/public và hoàn thiện landing. |
-| Backend | 171 test FastAPI trong `.venv` đã có, 7 cảnh báo deprecation. `.venv311` ban đầu thiếu pytest. | Giữ hồi quy và thêm smoke Docker có volume kiểm riêng. |
-| Trình duyệt | Probe Chromium riêng vào cảnh Bắc, Lite/WebGL2 và `window.__smartApp` đã sẵn sàng, không có `pageerror` trong probe. | Script QA cũ dừng khi đọc `region` từ runtime chưa xác định. Nghiệm thu đầy đủ bằng flow và trace trên build public. |
-| Phát hành | Docker Compose và trang web cục bộ là chế độ hiện có. | Tạo hai gói tĩnh, ghim tài nguyên, kiểm mạng và phát hành preview. |
+- Kế hoạch [PLAN-2026-12](PLAN-2026-12.md) đã chốt hạ tầng đích: Vercel Hobby (build từ GitHub) + Firebase Spark (Firestore, Realtime Database, Auth, Vercel Functions, Security Rules); bỏ Cloudflare Pages, FastAPI và Cloud Functions.
+- `M0` đã dọn repo và lối vào agent. `M1-SPEC` chốt đặc tả và hợp đồng v2 (`specVersion: "plan-2026-12"`); các lát M1–M5 sau dùng v2.
+- Thứ tự thực hiện: `M0 → M1 → (M2 ∥ M3) → M4 → M5` (PLAN §9). Mỗi lát có đúng một chủ, một phạm vi ghi, tối đa hai vòng sửa sau lần kiểm đầu.
+- Bất biến chung: hash hồi quy 31A `c05ce91e` (sim 300 bước, không tham số); chỉ dùng Firebase Emulator, không ghi project Firebase thật trừ `M5-DEPLOY`; không commit `work/`, `var/`, `.venv*`, `node_modules/`.
 
-Những kết quả trên là đường cơ sở cho profile `ci`. A1, AI YOLOX, dữ liệu browser, gói public, góc camera mới và tải dài hạn cần kiểm đúng commit ứng viên. Xem bàn giao tháng 10, báo cáo đóng gói và backlog (lưu trong tag archive/docs-2026-12) khi cần lịch sử lỗi.
+Lịch sử tháng 10 và báo cáo cũ nằm trong tag `archive/docs-2026-12`; FastAPI/SQLite vào tag `archive/fastapi-2026-12` ở `M1-FUNCTIONS`.
 
-## Kế hoạch tiếp người bàn giao
+## Bàn giao bắt buộc
 
-- Đợt này bàn giao tài liệu, quy tắc, fixture và hardtest. Mốc dành cho agent tiếp theo lấy từ checkout sạch. Các bản nháp sản phẩm dừng giữa chừng nằm riêng ở các nhánh `codex/draft-public-demo-*`, ngoài mốc bàn giao.
-- Hardtest có hồi quy Node, React và FastAPI, kiểm chính runner, kiểm chéo KPI và kiểm gói tĩnh `PUB-01`. Cổng `release` yêu cầu thêm các suite DATA, SIM, AI, camera, luồng người dùng, hiệu năng và Docker trên sản phẩm thật. Agent triển khai và agent kiểm thử đóng các mục đó theo ma trận trong đặc tả.
-
-- Lấy SHA bằng `git rev-parse 'smtf-public-demo-handoff-v1^{commit}'`. Tạo hai worktree sạch từ các nhánh `codex/public-demo-ui` và `codex/public-demo-core`. Người dùng khởi chạy hai phiên từ hai prompt. Prompt UI và Prompt lõi (lưu trong tag archive/docs-2026-12)
-- Điều phối viên cập nhật một dòng ledger cho mỗi lần giao, kiểm đỏ, kiểm xanh, review hoặc bàn giao. Tệp kết quả của subagent nằm trong `work/smtf-agent/results/` của worktree đó. Nội dung quyết định dùng về sau được đưa vào tài liệu của lát triển khai trong commit của đúng vai trò.
-- Mỗi lát có mã yêu cầu, base và candidate SHA, người giữ phạm vi, lệnh kiểm, báo cáo và dấu vết thay đổi. Với phần chưa đạt, ghi ca hỏng tối thiểu, kết quả dự kiến/thực tế, giả thuyết đã loại và điểm tiếp tục. Đổi nhánh, đổi công cụ, resume hoặc compact giữ nguyên số vòng đã dùng.
+- Commit cục bộ tệp đúng phạm vi brief, message tiếng Việt có dấu. Không push, không merge, không đổi nhánh.
+- Cập nhật `tasks/<ID>/STATUS.md`: vòng sửa đã dùng, tệp đã đổi, quyết định, kết quả lệnh kiểm (dán dòng tổng kết), trạng thái `ready` hoặc `blocked` kèm chẩn đoán.
+- Vai trò `planner`, `review`, `browser-qa` chỉ đọc và ghi kết quả ở vùng `work/smtf-agent/` bỏ qua bởi Git; phần kết luận dài hạn đưa vào tài liệu của lát. Quy trình đầy đủ ở [RULES.md](RULES.md).

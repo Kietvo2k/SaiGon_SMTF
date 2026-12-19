@@ -1,0 +1,22 @@
+{
+  "task": "M1-SPEC",
+  "role": "docs",
+  "branch": "plan12/m1-spec",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-spec",
+  "baseSha": "3f7583637b545496a599c902daab980536dfccc9",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-SPEC"],
+  "writablePaths": [
+    "docs/agent/PUBLIC-DEMO-SPEC.md",
+    "docs/agent/CONTRACT-PUBLIC-DEMO.md",
+    "docs/agent/RULES.md",
+    "docs/deploy-public.md",
+    "docs/architecture.md",
+    "docs/agent/HANDOFF.md",
+    "tasks/M1-SPEC/"
+  ],
+  "requiredReads": ["docs/agent/PLAN-2026-12.md"],
+  "round": 0,
+  "edgeCase": "Bảng profile ghi ID mới (CATALOG-DRIFT, ASSET-BUDGET, AGENT-DOCS, RULES-TEST, FIREBASE-RULES, FUNCTIONS-TEST) mà đặc tả thiếu heading cùng tên, hoặc còn ID API-REGRESSION gắn FastAPI: phải đối chiếu từng ID profile với heading ## <ID>; link tương đối tới tệp đã gỡ cũng phải bị check-docs bắt.",
+  "firstCheck": "npm run check"
+}
