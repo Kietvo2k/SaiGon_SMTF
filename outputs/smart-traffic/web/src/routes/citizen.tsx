@@ -1,11 +1,9 @@
-import { App } from '../entries/citizen/App';
-import '../entries/citizen/citizen.css';
+import { CitizenApp } from './citizen/CitizenApp';
 
 export function CitizenRoute() {
-  return <App />;
+  return <CitizenApp />;
 }
 
 export function Component() {
   return <CitizenRoute />;
 }
-

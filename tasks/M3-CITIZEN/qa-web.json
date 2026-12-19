@@ -1,0 +1,139 @@
+{
+  "task": "M3-CITIZEN",
+  "date": "2026-12-20",
+  "previewUrl": "http://127.0.0.1:8867/citizen",
+  "screenshots": [
+    "qa-desktop-home.png",
+    "qa-desktop-payment-qr.png",
+    "qa-desktop-receipt.png",
+    "qa-mobile-home.png",
+    "qa-mobile-needs-review.png"
+  ],
+  "checks": {
+    "desktopHome": {
+      "title": "Tra cứu vi phạm và hồ sơ công dân",
+      "headerCount": 1,
+      "publicHeaderCount": 0,
+      "counters": {
+        "needPay": "1",
+        "pendingReview": "1",
+        "completed": "1",
+        "totalAmount": "18.000.000 đ"
+      },
+      "points": "4/12",
+      "hasNeedsReviewLabel": true,
+      "hasReceiptButton": true,
+      "hasPayConfirmOnHome": false,
+      "hasPenaltySchedule": true,
+      "hasForbidden": false,
+      "sampleProfileButtons": [
+        "Hồ sơ mẫu 1 · Nguyễn Văn An",
+        "Hồ sơ mẫu 2 · Trần Thị Bình",
+        "Hồ sơ mẫu 3 · Lê Minh Châu"
+      ],
+      "overflowX": false,
+      "headers": [
+        "sticky top-0 z-40 border-b bg-background/95 backdrop-blur"
+      ]
+    },
+    "tabs": {
+      "lookup": {
+        "title": true,
+        "noLoginNeeded": true,
+        "noAccountFields": true
+      },
+      "account": {
+        "hasIntro": true,
+        "hasLoginForm": true,
+        "hasRegisterTab": true
+      }
+    },
+    "profile2": {
+      "counters": {
+        "needPay": "2",
+        "pendingReview": "0",
+        "completed": "2",
+        "totalAmount": "600.000 đ"
+      },
+      "points": "0/12",
+      "hasReceiptButton": true,
+      "plateCount": 2
+    },
+    "payment": {
+      "panelVisible": true,
+      "qrSvg": true,
+      "qrLabel": "Mã QR VietQR cho khoản nộp phạt VI-S01-01",
+      "qrPathLength": 16357,
+      "confirmEnabled": true,
+      "amount": "18.000.000 đ",
+      "hasTreasuryName": true,
+      "hasCrc": true
+    },
+    "receipt": {
+      "receiptId": "PM-S01-02",
+      "hasTitle": true,
+      "amount": "18.000.000 đ",
+      "hasPayer": true,
+      "hasTreasury": true,
+      "hasRecordedNote": true,
+      "payDoneFlash": true
+    },
+    "receiptList": {
+      "countText": "2 biên lai",
+      "itemCount": 2
+    },
+    "afterPayCounters": {
+      "needPay": "0",
+      "completed": "2",
+      "totalAmount": "0 đ",
+      "hasReceiptButton": true
+    },
+    "english": {
+      "title": "Violation lookup and citizen profile",
+      "hasToPay": true,
+      "hasAwaiting": true,
+      "hasSchedule": true,
+      "stillVietnameseNeedsReview": false
+    },
+    "mobileHome": {
+      "innerWidth": 375,
+      "scrollWidth": 375,
+      "overflowX": false,
+      "headerCount": 1,
+      "publicHeaderCount": 0,
+      "title": "Tra cứu vi phạm và hồ sơ công dân",
+      "hasNeedsReviewLabel": true,
+      "bottomNavVisible": true,
+      "points": "4/12"
+    },
+    "mobileNeedsReview": {
+      "hasNeedsReviewLabel": true,
+      "hasPayTitle": false,
+      "hasPayButton": false,
+      "hasReviewNote": true,
+      "overflowX": false,
+      "scrollWidth": 375,
+      "innerWidth": 375
+    }
+  },
+  "consoleErrors": [],
+  "requests": [
+    "http://127.0.0.1:8867/citizen",
+    "http://127.0.0.1:8867/assets/main-DxLyeOO8.js",
+    "http://127.0.0.1:8867/assets/main-VAS5Kc9w.css",
+    "http://127.0.0.1:8867/assets/root-DlgG2_k5.js",
+    "http://127.0.0.1:8867/assets/button-CFKCEWVr.js",
+    "http://127.0.0.1:8867/assets/utils-CLIlvrWG.js",
+    "http://127.0.0.1:8867/assets/index-BOo6xxDt.js",
+    "http://127.0.0.1:8867/assets/createLucideIcon-B0cqr86P.js",
+    "http://127.0.0.1:8867/assets/user-round-B1W7zsZR.js",
+    "http://127.0.0.1:8867/assets/map-DxQoB7YO.js",
+    "http://127.0.0.1:8867/assets/citizen-Bl3dZVyj.js",
+    "http://127.0.0.1:8867/assets/ws-vMJNrTxO.js",
+    "http://127.0.0.1:8867/assets/badge-CORutBno.js",
+    "http://127.0.0.1:8867/assets/card-alsC7u76.js",
+    "http://127.0.0.1:8867/assets/skeleton-OfBCcn1b.js"
+  ],
+  "externalRequests": [],
+  "localApiRequests": []
+}
