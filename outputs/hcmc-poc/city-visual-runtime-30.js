@@ -9,6 +9,9 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { sharpen } from 'three/addons/tsl/display/SharpenNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import {
+  activeQualityPreset32, createDynamicResolution32, onQualityPresetChange32, sampleAutoQuality32
+} from './quality-preset-32.js?v=32a';
 
 /*
  * City Visual Runtime 30
@@ -28,6 +31,23 @@ const PROFILES = Object.freeze({
     shadowFar: 2600, minPixelRatio: .82, maxPixelRatio: 1.15,
     targetLowFps: 46, targetHighFps: 58
   }),
+  // M2-QUALITY: Lite đi nhánh dự phòng createFallbackDepthPipeline (gtao:false, temporalAA:false):
+  // không dựng normalPass/aoPass — GTAO tắt hẳn. Bóng tắt ở webgpu-materials-24.js (shadows:false, cascades:0).
+  lite: Object.freeze({
+    id: 'lite', label: 'Lite', temporalAA: false, gtao: false,
+    gtaoScale: 0, gtaoSamples: 0, bloom: false, bloomStrength: 0,
+    sharpen: true, sharpenStrength: 1.24, cascades: 0, shadowSize: 0,
+    shadowFar: 0, shadows: false, minPixelRatio: .6, maxPixelRatio: .75,
+    targetLowFps: 26, targetHighFps: 34
+  }),
+  // High: giữ hồ sơ Trình diễn (GTAO + TRAA + bloom + 3 tầng bóng CSM), trần DPR 1,5.
+  high: Object.freeze({
+    id: 'high', label: 'High', temporalAA: true, gtao: true,
+    gtaoScale: .55, gtaoSamples: 8, bloom: true, bloomStrength: .075,
+    sharpen: true, sharpenStrength: 1.18, cascades: 3, shadowSize: 2048,
+    shadowFar: 3400, shadows: true, minPixelRatio: 1.0, maxPixelRatio: 1.5,
+    targetLowFps: 40, targetHighFps: 52
+  }),
   balanced: Object.freeze({
     id: 'balanced', label: 'Cân bằng', temporalAA: true, gtao: true,
     gtaoScale: .42, gtaoSamples: 6, bloom: true, bloomStrength: .055,
@@ -45,7 +65,19 @@ const PROFILES = Object.freeze({
 });
 
 export function resolveVisualQuality(requested = 'presentation', actualWebGPU = true) {
-  const key = Object.hasOwn(PROFILES, requested) ? requested : 'presentation';
+  const profileName = requested === 'auto' ? 'high' : requested;
+  const key = Object.hasOwn(PROFILES, profileName) ? profileName : 'presentation';
+  if (key === 'lite') return { ...PROFILES.lite };
+  if (key === 'high') {
+    if (!actualWebGPU) {
+      return {
+        ...PROFILES.balanced, id: 'high-webgl', label: 'High · WebGL',
+        temporalAA: false, gtao: false, cascades: 1, shadows: true,
+        minPixelRatio: 1.0, maxPixelRatio: 1.5
+      };
+    }
+    return { ...PROFILES.high };
+  }
   // The WebGL backend remains a compatibility path. It retains the same TSL
   // materials but avoids the temporal/MRT stack and multi-cascade shadow node.
   if (!actualWebGPU && key !== 'performance') {
@@ -183,10 +215,11 @@ export function createCityRenderPipeline(renderer, scene, camera, quality = PROF
   // - WARM_FRAMES khung đầu luôn chạy đủ mọi pass (kể cả khi vào thẳng Tối thiểu) để pipeline được dựng sẵn.
   const PAUSE_FRAMES = 2, skipUpdate = () => {};
   const bloomStrength = bloomPass ? bloomPass.strength.value : 0;
-  let bloomEnabled = !!bloomPass, bloomPending = 0;
+  const presetAllowsBloom = () => activeQualityPreset32()?.bloom !== false;
+  let bloomEnabled = !!bloomPass && presetAllowsBloom(), bloomPending = 0;
   const setBloom = enabled => {
     if (!bloomPass) return false;
-    bloomEnabled = !!enabled;
+    bloomEnabled = !!enabled && presetAllowsBloom();
     bloomPass.strength.value = bloomEnabled ? bloomStrength : 0;
     if (bloomEnabled) { bloomPending = 0; delete bloomPass.updateBefore; } else bloomPending = PAUSE_FRAMES;
     return bloomEnabled;
@@ -220,10 +253,11 @@ export function createCityRenderPipeline(renderer, scene, camera, quality = PROF
     aoScaleFactor = next; aoPass.resolutionScale = quality.gtaoScale * next;
     return true;
   };
-  let aoEnabled = !!aoPass, aoRestore = 0, aoResuming = false, aoToken = 0;
+  const presetAllowsGtao = () => activeQualityPreset32()?.gtao !== false;
+  let aoEnabled = !!aoPass && presetAllowsGtao(), aoRestore = 0, aoResuming = false, aoToken = 0;
   const setAmbientOcclusion = enabled => {
     if (!aoPass) return false;
-    const next = !!enabled;
+    const next = !!enabled && presetAllowsGtao();
     if (next === aoEnabled) return aoEnabled;
     aoEnabled = next;
     const token = ++aoToken;
@@ -247,7 +281,7 @@ export function createCityRenderPipeline(renderer, scene, camera, quality = PROF
     'grade', quality.sharpen && 'RCAS denoise'
   ].filter(Boolean);
 
-  return {
+  const api = {
     name: `City Visual Runtime 30 · ${quality.label}`,
     profile: quality,
     effects,
@@ -267,9 +301,25 @@ export function createCityRenderPipeline(renderer, scene, camera, quality = PROF
     },
     dispose: () => { sentinel.removeFromParent(); sentinelGeometry.dispose(); sentinel.material.dispose(); pipeline.dispose(); }
   };
+  // Auto (hoặc chuyển preset lúc chạy) hạ sang Lite: tắt GTAO/bloom ngay mà không dựng lại graph.
+  const stopPresetWatch = onQualityPresetChange32(preset => {
+    if (preset?.gtao === false) api.setAmbientOcclusion(false);
+    if (preset?.bloom === false) api.setBloom(false);
+  });
+  const disposePipeline = api.dispose;
+  api.dispose = () => { stopPresetWatch(); disposePipeline(); };
+  return api;
 }
 
 export function createCityShadowSystem({ renderer, light, quality, camera }) {
+  // M2-QUALITY: Lite tắt bóng đổ (cascades 0 / shadows:false) — không dựng CSM hay bóng đơn.
+  if (quality?.shadows === false || !(quality?.cascades > 0)) {
+    if (light) light.castShadow = false;
+    return {
+      type: 'off', cascades: 0, mapSize: 0, maxFar: 0, enabled: false,
+      update: () => {}, dispose: () => {}
+    };
+  }
   if (renderer.backend?.isWebGPUBackend && quality.cascades > 1) {
     light.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);
     light.shadow.camera.near = 3;
@@ -313,42 +363,72 @@ export function createCityShadowSystem({ renderer, light, quality, camera }) {
 }
 
 export function createAdaptiveQuality(renderer, options = {}) {
-  const nativeRatio = Math.min(devicePixelRatio || 1, options.maxRatio || 1.55);
-  const minRatio = Math.min(nativeRatio, options.minRatio || 1);
-  const lowFps = options.lowFps || 31;
-  const highFps = options.highFps || 48;
-  let ratio = nativeRatio;
-  let elapsed = 0;
-  let frames = 0;
-  let cooldown = 0;
-  let fps = 60;
+  const fallbackMax = options.maxRatio || 1.55;
+  const fallbackMin = options.minRatio || 1;
+  const fallbackLow = options.lowFps || 31;
+  const fallbackHigh = options.highFps || 48;
+  let controller = null;
+  let appliedPresetId = null;
+  let currentRatio = null;
+  let lastAutoNow = null;
 
-  const apply = next => {
-    const rounded = Math.round(THREE.MathUtils.clamp(next, minRatio, nativeRatio) * 20) / 20;
-    if (Math.abs(rounded - ratio) < .025) return;
-    ratio = rounded;
-    renderer.setPixelRatio(ratio);
+  const applyRatio = next => {
+    if (currentRatio !== null && Math.abs(next - currentRatio) < .001) return;
+    currentRatio = next;
+    renderer.setPixelRatio(next);
     renderer.setSize(innerWidth, innerHeight, false);
   };
 
+  const configure = () => {
+    const preset = activeQualityPreset32();
+    const usesPreset = !!preset && preset.id !== 'legacy'
+      && Number.isFinite(preset.pixelRatioMin) && Number.isFinite(preset.pixelRatioMax);
+    const id = usesPreset ? preset.id : 'options';
+    if (id === appliedPresetId && controller) return;
+    const previousRatio = controller ? controller.ratio : null;
+    appliedPresetId = id;
+    const maxRatio = usesPreset ? preset.pixelRatioMax : fallbackMax;
+    const minRatio = usesPreset ? preset.pixelRatioMin : fallbackMin;
+    const nativeRatio = Math.min(devicePixelRatio || 1, maxRatio);
+    const lo = Math.min(nativeRatio, minRatio);
+    const initial = previousRatio === null ? nativeRatio : Math.max(lo, Math.min(nativeRatio, previousRatio));
+    controller = createDynamicResolution32({
+      min: lo, max: nativeRatio, initial,
+      lowFps: usesPreset ? preset.targetLowFps : fallbackLow,
+      highFps: usesPreset ? preset.targetHighFps : fallbackHigh,
+      windowS: usesPreset ? 1 : 1.35,
+      lowSustainS: usesPreset ? 1 : 0,
+      highSustainS: usesPreset ? 1 : 0,
+      cooldownDownS: usesPreset ? 2 : 3,
+      cooldownUpS: usesPreset ? 3 : 4,
+      stepDown: usesPreset ? preset.pixelStepDown : .12,
+      stepUp: usesPreset ? preset.pixelStepUp : .08,
+      quantum: .05
+    });
+    if (previousRatio !== null && currentRatio !== null) applyRatio(controller.ratio);
+  };
+  configure();
+  currentRatio = controller.ratio;
+
   return {
-    get pixelRatio() { return ratio; },
-    get fps() { return fps; },
+    get pixelRatio() { return controller.ratio; },
+    get fps() { return controller.fps; },
+    get bounds() { return { min: controller.min, max: controller.max }; },
     update(dt, cameraDistance, interacting) {
-      elapsed += dt;
-      frames++;
-      cooldown = Math.max(0, cooldown - dt);
-      if (elapsed < 1.35) return;
-      fps = frames / elapsed;
-      if (cooldown <= 0) {
-        if (fps < lowFps) { apply(ratio - .12); cooldown = 3; }
-        else if (fps > highFps && !interacting && cameraDistance < 6500) { apply(ratio + .08); cooldown = 4; }
+      // Auto: đo FPS thực trong 5 giây đầu theo đồng hồ thật (kẹp 0,5 s để tab ẩn không tính).
+      let realDt = dt;
+      if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+        const now = performance.now();
+        if (lastAutoNow !== null) realDt = Math.min(.5, Math.max(0, (now - lastAutoNow) / 1000));
+        lastAutoNow = now;
       }
-      elapsed = 0;
-      frames = 0;
+      sampleAutoQuality32(realDt);
+      configure();
+      const change = controller.sample(dt, { allowUp: !interacting && cameraDistance < 6500 });
+      if (change.changed) applyRatio(change.ratio);
     },
     resize() {
-      renderer.setPixelRatio(ratio);
+      renderer.setPixelRatio(controller.ratio);
       renderer.setSize(innerWidth, innerHeight, false);
     }
   };
