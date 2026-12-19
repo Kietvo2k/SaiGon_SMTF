@@ -1,6 +1,6 @@
 # Quy tắc điều phối và nghiệm thu Public Demo
 
-Áp dụng cho hai [prompt hiện hành](../prompts/README.md). Bắt đầu với `AGENTS.md`, [bàn giao](HANDOFF.md), [đặc tả](PUBLIC-DEMO-SPEC.md) và [hợp đồng](CONTRACT-PUBLIC-DEMO.md). Các nguồn này làm căn cứ giao việc và xác minh. Tài liệu tháng 10 là lịch sử.
+Áp dụng cho hai prompt hiện hành (lưu trong tag archive/docs-2026-12). Bắt đầu với `AGENTS.md`, [bàn giao](HANDOFF.md), [đặc tả](PUBLIC-DEMO-SPEC.md) và [hợp đồng](CONTRACT-PUBLIC-DEMO.md). Các nguồn này làm căn cứ giao việc và xác minh. Tài liệu tháng 10 là lịch sử.
 
 ## Nhận việc và kiểm phiên bản
 

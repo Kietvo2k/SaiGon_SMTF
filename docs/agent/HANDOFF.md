@@ -18,13 +18,13 @@
 | Trình duyệt | Probe Chromium riêng vào cảnh Bắc, Lite/WebGL2 và `window.__smartApp` đã sẵn sàng, không có `pageerror` trong probe. | Script QA cũ dừng khi đọc `region` từ runtime chưa xác định. Nghiệm thu đầy đủ bằng flow và trace trên build public. |
 | Phát hành | Docker Compose và trang web cục bộ là chế độ hiện có. | Tạo hai gói tĩnh, ghim tài nguyên, kiểm mạng và phát hành preview. |
 
-Những kết quả trên là đường cơ sở cho profile `ci`. A1, AI YOLOX, dữ liệu browser, gói public, góc camera mới và tải dài hạn cần kiểm đúng commit ứng viên. Xem [bàn giao tháng 10](HANDOFF-2026-10.md), [báo cáo đóng gói](IMPLEMENTATION-2026-10-22-smart-traffic-package.md) và [backlog](BACKLOG-2026-10-22-ux-nghiep-vu.md) khi cần lịch sử lỗi.
+Những kết quả trên là đường cơ sở cho profile `ci`. A1, AI YOLOX, dữ liệu browser, gói public, góc camera mới và tải dài hạn cần kiểm đúng commit ứng viên. Xem bàn giao tháng 10, báo cáo đóng gói và backlog (lưu trong tag archive/docs-2026-12) khi cần lịch sử lỗi.
 
 ## Kế hoạch tiếp người bàn giao
 
 - Đợt này bàn giao tài liệu, quy tắc, fixture và hardtest. Mốc dành cho agent tiếp theo lấy từ checkout sạch. Các bản nháp sản phẩm dừng giữa chừng nằm riêng ở các nhánh `codex/draft-public-demo-*`, ngoài mốc bàn giao.
 - Hardtest có hồi quy Node, React và FastAPI, kiểm chính runner, kiểm chéo KPI và kiểm gói tĩnh `PUB-01`. Cổng `release` yêu cầu thêm các suite DATA, SIM, AI, camera, luồng người dùng, hiệu năng và Docker trên sản phẩm thật. Agent triển khai và agent kiểm thử đóng các mục đó theo ma trận trong đặc tả.
 
-- Lấy SHA bằng `git rev-parse 'smtf-public-demo-handoff-v1^{commit}'`. Tạo hai worktree sạch từ các nhánh `codex/public-demo-ui` và `codex/public-demo-core`. Người dùng khởi chạy hai phiên từ hai prompt. [Prompt UI](../prompts/PUBLIC-DEMO-UI.md) · [Prompt lõi](../prompts/PUBLIC-DEMO-CORE.md)
+- Lấy SHA bằng `git rev-parse 'smtf-public-demo-handoff-v1^{commit}'`. Tạo hai worktree sạch từ các nhánh `codex/public-demo-ui` và `codex/public-demo-core`. Người dùng khởi chạy hai phiên từ hai prompt. Prompt UI và Prompt lõi (lưu trong tag archive/docs-2026-12)
 - Điều phối viên cập nhật một dòng ledger cho mỗi lần giao, kiểm đỏ, kiểm xanh, review hoặc bàn giao. Tệp kết quả của subagent nằm trong `work/smtf-agent/results/` của worktree đó. Nội dung quyết định dùng về sau được đưa vào tài liệu của lát triển khai trong commit của đúng vai trò.
 - Mỗi lát có mã yêu cầu, base và candidate SHA, người giữ phạm vi, lệnh kiểm, báo cáo và dấu vết thay đổi. Với phần chưa đạt, ghi ca hỏng tối thiểu, kết quả dự kiến/thực tế, giả thuyết đã loại và điểm tiếp tục. Đổi nhánh, đổi công cụ, resume hoặc compact giữ nguyên số vòng đã dùng.

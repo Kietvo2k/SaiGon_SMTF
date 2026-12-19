@@ -4,9 +4,9 @@ Mô phỏng giao thông khu Bắc TP.HCM: cảnh 3D, đèn tín hiệu, camera, 
 
 ## Bản public cho giám khảo
 
-Bản `public-demo-v1` đang ở mốc bàn giao đặc tả và kiểm thử cho đội triển khai. Đích là một landing page Vercel với ba trải nghiệm cùng origin và tài nguyên cảnh Bắc từ Cloudflare Pages. [Đặc tả](docs/agent/PUBLIC-DEMO-SPEC.md) · [Hai prompt bàn giao](docs/prompts/README.md) · [Cách nghiệm thu](docs/qa-public-demo.md)
+Bản `public-demo-v1` đang ở mốc bàn giao đặc tả và kiểm thử cho đội triển khai. Đích là một landing page Vercel với ba trải nghiệm cùng origin và tài nguyên cảnh Bắc từ Cloudflare Pages. [Đặc tả](docs/agent/PUBLIC-DEMO-SPEC.md) · Hai prompt bàn giao (lưu trong tag archive/docs-2026-12) · [Cách nghiệm thu](docs/qa-public-demo.md)
 
-Để tiếp tục triển khai, bắt đầu từ `AGENTS.md` và [bàn giao hiện hành](docs/agent/HANDOFF.md). Hai prompt điều phối đi từ một mốc Git chung. [Chọn prompt UI hoặc lõi](docs/prompts/README.md)
+Để tiếp tục triển khai, bắt đầu từ `AGENTS.md` và [bàn giao hiện hành](docs/agent/HANDOFF.md). Hai prompt điều phối đi từ một mốc Git chung. Chọn prompt UI hoặc lõi (lưu trong tag archive/docs-2026-12)
 
 ## Khởi động nhanh bằng Docker
 
@@ -53,8 +53,8 @@ Bản chạy cục bộ dùng cổng 8821 cho 3D, 8900 cho API, 5173 cho hai web
 2. [Vận hành, dữ liệu và sao lưu](docs/runbook.md): Docker/cục bộ, khởi động/dừng, health, backup/restore, lỗi thường gặp.
 3. [Phạm vi giữ/gỡ và quy tắc bảo trì](docs/maintenance.md): mã đang chạy, phần lịch sử, tệp đã gỡ và cách phục hồi.
 4. [Hợp đồng UI và lõi public](docs/agent/CONTRACT-PUBLIC-DEMO.md), [bàn giao hiện tại](docs/agent/HANDOFF.md).
-5. [Báo cáo kiểm thử Browser trước khi sửa](docs/agent/QA-BROWSER-2026-10-22.md), [yêu cầu UX/nghiệp vụ](docs/agent/BACKLOG-2026-10-22-ux-nghiep-vu.md).
-6. [Kết quả triển khai và kiểm thử sau sửa](docs/agent/IMPLEMENTATION-2026-10-22-smart-traffic-package.md).
+5. Báo cáo kiểm thử Browser trước khi sửa và yêu cầu UX/nghiệp vụ (lưu trong tag archive/docs-2026-12).
+6. Kết quả triển khai và kiểm thử sau sửa (lưu trong tag archive/docs-2026-12).
 
 ## Kiểm tra khi thay đổi
 
@@ -86,7 +86,7 @@ Kịch bản xe khẩn cấp có cứu thương, xe chỉ huy cứu hỏa và c�
 
 Đèn thích ứng chưa đạt tiêu chí A1 trên mọi seed. FPS GPU thật, tải dài hạn và bố trí từng đầu đèn phải được nghiệm thu riêng; không dùng FPS headless làm kết luận.
 
-Đọc [backlog](docs/agent/BACKLOG-2026-10-22-ux-nghiep-vu.md) để phân biệt lỗi đã kiểm chứng, yêu cầu mới và phần chưa khảo sát. Mô hình công trình là gần đúng, không dùng làm dữ liệu đo đạc hoặc điều hướng kỹ thuật.
+Đọc backlog UX/nghiệp vụ (lưu trong tag archive/docs-2026-12) để phân biệt lỗi đã kiểm chứng, yêu cầu mới và phần chưa khảo sát. Mô hình công trình là gần đúng, không dùng làm dữ liệu đo đạc hoặc điều hướng kỹ thuật.
 
 ## Dữ liệu và giấy phép
 

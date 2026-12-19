@@ -1,1 +1,0 @@
-﻿pytest exit=0 elapsed=190s

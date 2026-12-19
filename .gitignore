@@ -72,3 +72,6 @@ work/hardtest/
 
 # Proj_SmartTraffic: video và trọng số mô hình lớn do Git LFS quản lý (xem .gitattributes).
 
+
+# Workspace cục bộ (M0-DOCS): tệp trạng thái, log và báo cáo tạm; không theo dõi trong Git.
+work/
