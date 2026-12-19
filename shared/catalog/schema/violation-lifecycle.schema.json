@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smtf.local/catalog/schema/violation-lifecycle.schema.json",
+  "title": "Vòng đời vi phạm, vai trò được phép và hiệu ứng phụ",
+  "type": "object",
+  "required": ["initialState", "licensePointsMax", "states", "transitions"],
+  "additionalProperties": false,
+  "properties": {
+    "initialState": { "type": "string", "minLength": 1 },
+    "licensePointsMax": { "type": "integer", "minimum": 1 },
+    "states": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/state" }
+    },
+    "transitions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/transition" }
+    }
+  },
+  "$defs": {
+    "state": {
+      "type": "object",
+      "required": ["id", "terminal", "pointsDeducted", "paymentAllowed"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z_]*$" },
+        "terminal": { "type": "boolean" },
+        "pointsDeducted": { "type": "boolean" },
+        "paymentAllowed": { "type": "boolean" }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "required": ["from", "to", "roles", "effects"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string", "minLength": 1 },
+        "to": { "type": "string", "minLength": 1 },
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "effects": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["deduct_points", "refund_points", "allow_payment"] }
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,5 @@
 // TỆP SINH TỰ ĐỘNG — sửa shared/catalog rồi chạy npm run gen:catalog
-// Nguồn: shared/catalog/version.json (phiên bản 1, 2026-12-20). Không sửa tay.
+// Nguồn: shared/catalog/version.json (phiên bản 2, 2026-12-20). Không sửa tay.
 // ESM thuần cho 3D (outputs/hcmc-poc), không bundler.
 
 const __freeze = value => {
@@ -10,7 +10,7 @@ const __freeze = value => {
   return value;
 };
 
-export const CATALOG_VERSION = 1;
+export const CATALOG_VERSION = 2;
 export const CATALOG_UPDATED_AT = "2026-12-20";
 export const JUNCTION_NAME_SEPARATOR = "×";
 export const CLUSTERS = __freeze([
@@ -1002,3 +1002,159 @@ export const TREASURY_ACCOUNT = __freeze({
 });
 export const DEFAULT_API_BASE = "http://127.0.0.1:8900";
 export const DEFAULT_CAMERA_ID = "CAM-HX-001";
+export const VIOLATION_LIFECYCLE = __freeze({
+  "initialState": "needs_review",
+  "licensePointsMax": 12,
+  "states": [
+    {
+      "id": "needs_review",
+      "terminal": false,
+      "pointsDeducted": false,
+      "paymentAllowed": false
+    },
+    {
+      "id": "confirmed",
+      "terminal": false,
+      "pointsDeducted": true,
+      "paymentAllowed": false
+    },
+    {
+      "id": "notified",
+      "terminal": false,
+      "pointsDeducted": true,
+      "paymentAllowed": true
+    },
+    {
+      "id": "paid",
+      "terminal": true,
+      "pointsDeducted": true,
+      "paymentAllowed": false
+    },
+    {
+      "id": "appealed",
+      "terminal": false,
+      "pointsDeducted": true,
+      "paymentAllowed": false
+    },
+    {
+      "id": "upheld",
+      "terminal": false,
+      "pointsDeducted": true,
+      "paymentAllowed": false
+    },
+    {
+      "id": "cancelled",
+      "terminal": true,
+      "pointsDeducted": false,
+      "paymentAllowed": false
+    },
+    {
+      "id": "dismissed",
+      "terminal": true,
+      "pointsDeducted": false,
+      "paymentAllowed": false
+    }
+  ],
+  "transitions": [
+    {
+      "from": "needs_review",
+      "to": "confirmed",
+      "roles": [
+        "officer",
+        "commander",
+        "admin",
+        "system"
+      ],
+      "effects": [
+        "deduct_points"
+      ]
+    },
+    {
+      "from": "needs_review",
+      "to": "dismissed",
+      "roles": [
+        "officer",
+        "commander",
+        "admin"
+      ],
+      "effects": []
+    },
+    {
+      "from": "confirmed",
+      "to": "notified",
+      "roles": [
+        "officer",
+        "commander",
+        "admin",
+        "system"
+      ],
+      "effects": [
+        "allow_payment"
+      ]
+    },
+    {
+      "from": "confirmed",
+      "to": "dismissed",
+      "roles": [
+        "officer",
+        "commander",
+        "admin"
+      ],
+      "effects": [
+        "refund_points"
+      ]
+    },
+    {
+      "from": "notified",
+      "to": "paid",
+      "roles": [
+        "citizen"
+      ],
+      "effects": []
+    },
+    {
+      "from": "notified",
+      "to": "appealed",
+      "roles": [
+        "citizen",
+        "system"
+      ],
+      "effects": []
+    },
+    {
+      "from": "appealed",
+      "to": "upheld",
+      "roles": [
+        "officer",
+        "commander",
+        "admin"
+      ],
+      "effects": []
+    },
+    {
+      "from": "appealed",
+      "to": "cancelled",
+      "roles": [
+        "officer",
+        "commander",
+        "admin"
+      ],
+      "effects": [
+        "refund_points"
+      ]
+    },
+    {
+      "from": "upheld",
+      "to": "notified",
+      "roles": [
+        "officer",
+        "commander",
+        "admin",
+        "system"
+      ],
+      "effects": [
+        "allow_payment"
+      ]
+    }
+  ]
+});

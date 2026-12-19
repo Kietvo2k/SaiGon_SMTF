@@ -14,9 +14,8 @@ import {
   VIOLATION_LABELS as CODE_LABEL_32,
   VIOLATION_TRAIT_CODES as TRAIT_CODES_32,
   RESTRICTED_NODE_IDS as RESTRICTED_NODE_IDS_32,
-  PENALTY_RULES,
-  PENALTY_UNVERIFIED,
 } from './catalog-gen.js?v=1';
+import { penaltyOf } from './penalty-gen.js?v=1';
 export {
   AGENT_CODES_32,
   BEHAVIOR_CODES_32,
@@ -73,36 +72,10 @@ export function redViolatorOf32(slot, cycleId, seed) {
   return hash32_32((seed ^ Math.imul(slot, 0x9e3779b1) ^ Math.imul(cycleId + 1, 0x85ebca77) ^ 0x7e11) >>> 0) / 4294967296 < RED_RATE_32;
 }
 
-// Phạt theo NĐ 168/2024/NĐ-CP (bảng mục 13 của spec), số tiền/điểm/nguồn đọc từ shared/catalog/penalties.json.
+// Phạt theo NĐ 168/2024/NĐ-CP: số tiền/điểm/nguồn lấy từ shared/rules/penalty.ts (qua bản sinh penalty-gen.js).
 // verified=false → backend/web hiện "cần xác minh", không hiện số tiền.
 // excessKmh: vượt bao nhiêu km/h (chỉ dùng cho SPEED).
-function penaltyRuleOf32(rule, excessKmh) {
-  if (!rule) return null;
-  if (!rule.tiers) return rule;
-  if (!Number.isFinite(excessKmh)) return null;
-  for (const tier of rule.tiers) {
-    if (tier.min_excess_kmh === null) return tier;
-    if (tier.exclusive ? excessKmh > tier.min_excess_kmh : excessKmh >= tier.min_excess_kmh) return tier;
-  }
-  return null;
-}
-
-function plainPenaltyOf32(rule) {
-  return {
-    vnd_min: rule.vnd_min,
-    vnd_max: rule.vnd_max,
-    license_deduction_points: rule.license_deduction_points,
-    source: rule.source,
-    verified: rule.verified,
-  };
-}
-
-export function penaltyOf32(code, vehicleClass, excessKmh = 0) {
-  const group = vehicleClass === 'motorbike' ? 'motorbike' : 'car';
-  const byClass = PENALTY_RULES[code];
-  const chosen = penaltyRuleOf32(byClass && byClass[group], excessKmh) || PENALTY_UNVERIFIED;
-  return plainPenaltyOf32(chosen);
-}
+export const penaltyOf32 = penaltyOf;
 
 // Chỉ số nút (chỉ số trong G.nodes) của các nút cấm rẽ trái, từ node_id ↔ osm_id của node_map.
 export function restrictedNodeIndices32(G, nodeMap, ids = RESTRICTED_NODE_IDS_32) {

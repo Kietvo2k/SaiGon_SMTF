@@ -7,6 +7,8 @@ import { hashU32, TRAFFIC_KINDS, SEED, createTrafficGeometry31 } from './city-tr
 import { violatorOf32, penaltyOf32, CODE_LABEL_32, PARK_STILL_S_32, SPEED_OVER_KMH_32,
   LEFT_TURN_RAD_32, BEHAVIOR_CODES_32, TRAIT_CODES_32 } from './violation-rules-32.js?v=32a';
 import { projectToPixel32, EVIDENCE_W, EVIDENCE_H, VEHICLE_Y_32 } from './camera-capture-32.js?v=32c';
+import { plateFor } from './plate-gen.js?v=1';
+export { SCENARIO_PLATES as SCENARIO_PLATES_32 } from './catalog-gen.js?v=1';
 
 // Xe có nằm trong khung hình bằng chứng của camera không (cùng phép chiếu với ảnh chụp): phía trước camera và trong khung.
 export function inFrame32(x, z, cam) {
@@ -39,11 +41,7 @@ export function mulberry32(a) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-export const hashWord = rnd => Math.floor(rnd() * 4294967296) >>> 0;
-
-const SERIES = 'ABCDEFGHKLMNPRSTUVWXYZ';   // bỏ I, J, O, Q theo lệ đặt biển (cần xác minh tập ký tự thực tế)
-const COLORS = ['trắng', 'đen', 'xám', 'bạc', 'đỏ', 'xanh dương', 'xanh lá', 'vàng', 'nâu', 'cam', 'hồng', 'tím'];
-const OWNERS = [];   // điền từ backend/app/seed/owners.json khi chạy trên Node; mặc định 200 tên trong seed.
+const OWNERS = [];   // danh sách chủ xe truyền vào bằng loadOwners32 (mặc định để trống).
 // Độ tin cậy nhân theo loại lỗi: thuộc tính khó nhìn (điện thoại, dây an toàn) thấp hơn → thường `needs_review`.
 const CONF_FACTOR = { PHONE: 0.8, 'NO-SEATBELT': 0.8, OVERLOAD: 0.9 };
 const KIND_HEIGHT_32 = new Map(TRAFFIC_KINDS.map(k => [k.name, k.height]));
@@ -82,50 +80,11 @@ export function confidenceOf32({ ocr, distance, cam, vehPx, viewCos, occluders =
   return clamp01_32(raw * (CONF_FACTOR[code] ?? 1));
 }
 
-export const SCENARIO_PLATES_32 = [
-  { slot: 1, gen: 0, plate: '51K-888.88', vehicle_class: 'car' },
-  { slot: 2, gen: 0, plate: '59-X9 999.99', vehicle_class: 'motorbike' },
-  { slot: 3, gen: 0, plate: '51K-111.11', vehicle_class: 'car' },
-  { slot: 4, gen: 0, plate: '59-A1 222.22', vehicle_class: 'motorbike' },
-  { slot: 5, gen: 0, plate: '51G-333.33', vehicle_class: 'car' },
-  { slot: 6, gen: 0, plate: '59-B2 444.44', vehicle_class: 'motorbike' }
-];
-
 export function loadOwners32(names) { OWNERS.length = 0; OWNERS.push(...names); }
 
-const fmtOf = cls => cls === 'motorbike' ? 'motorbike' : 'car';
-
+// Sinh biển số lấy từ shared/rules/plates.ts (qua bản sinh plate-gen.js).
 export function plateFor32(slot, gen, vehicleClass, salt = 0) {
-  const r0 = hashU32((SEED ^ slot ^ (gen << 16) ^ Math.imul(salt, 0x9E3779B9)) >>> 0);
-  const rnd = mulberry32(r0);
-  // 1) biển — đúng 4 lần rút cho (biển, màu, chủ, điện thoại)
-  let b = hashWord(rnd);
-  const letter = SERIES[b % 21]; b = Math.floor(b / 21);
-  let plate;
-  const plate_format = fmtOf(vehicleClass);
-  if (plate_format === 'motorbike') {
-    const d = b % 10; b = Math.floor(b / 10);
-    const n = b % 1000; b = Math.floor(b / 1000);
-    const p = b % 100;
-    plate = `59-${letter}${d} ${String(n).padStart(3, '0')}.${String(p).padStart(2, '0')}`;
-  } else {
-    const withDigit = b % 2; b = Math.floor(b / 2);
-    let mid = '';
-    if (withDigit) { mid = String(b % 10); b = Math.floor(b / 10); }
-    const n = b % 1000; b = Math.floor(b / 1000);
-    const p = b % 100;
-    plate = `51${letter}${mid}-${String(n).padStart(3, '0')}.${String(p).padStart(2, '0')}`;
-  }
-  const k2 = hashWord(rnd);
-  const color = COLORS[Math.floor(k2 / 4294967296 * 12)];   // = (k2 * 12) >> 32
-  const k3 = hashWord(rnd);
-  const owner_name = OWNERS.length ? OWNERS[Math.floor(k3 / 4294967296 * OWNERS.length)] : `Chủ xe ${slot}`;   // = (k3 * n) >> 32
-  const k4 = hashWord(rnd);
-  const owner_phone = '09' + String(k4 % 100000000).padStart(8, '0');
-  const sc = SCENARIO_PLATES_32.find(s => s.slot === slot && s.gen === gen && fmtOf(s.vehicle_class) === plate_format);
-  return sc
-    ? { slot, gen, salt, plate: sc.plate, plate_format, vehicle_class: vehicleClass, color, owner_name, owner_phone, is_scenario: true }
-    : { slot, gen, salt, plate, plate_format, vehicle_class: vehicleClass, color, owner_name, owner_phone, is_scenario: false };
+  return plateFor(slot, gen, vehicleClass, salt, OWNERS);
 }
 
 const CONFUSE = { '0': '8', '8': '0', '1': '7', '7': '1', '5': 'S', 'S': '5', 'B': '8', 'D': '0', 'I': '1' };

@@ -8,7 +8,9 @@
   "scripts": {
     "agent:start": "node scripts/agent/start.mjs",
     "gen:catalog": "node shared/scripts/gen-catalog.mjs",
+    "gen:rules": "node --disable-warning=ExperimentalWarning shared/scripts/gen-rules.mjs",
     "test:shared": "node --test shared/test/*.test.mjs shared/ai/*.test.mjs shared/ports/*.test.mjs scripts/model/*.test.mjs scripts/perf/*.test.mjs",
+    "test:rules": "node --test shared/test/rules-*.test.mjs",
     "check": "npm run check:docs && npm run test:shared && node scripts/hardtest/run.mjs --profile ci",
     "check:docs": "node scripts/agent/check-docs.mjs",
     "model:eval": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/model/eval.mjs",
