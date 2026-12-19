@@ -1,0 +1,21 @@
+{
+  "task": "M1-TRANSPORT",
+  "role": "code",
+  "branch": "plan12/m1-transport",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-transport",
+  "baseSha": "04bc4fae563473ed81f662f468552afa01071931",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-TRANSPORT"],
+  "writablePaths": [
+    "shared/transport/",
+    "shared/test/transport-memory.test.mjs",
+    "shared/test/transport-firebase.test.mjs",
+    "shared/test/transport-quota.test.mjs",
+    "package.json",
+    "tasks/M1-TRANSPORT/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Tab không giữ lease không ghi được; hai client tranh lease thì đúng một bên thắng, bên kia nhận được khi lease hết hạn 15 giây; lệnh không ack thành expired đúng 10 giây kể cả khi tab quay lại sau đó; mất kết nối rồi resync từ seq đã lưu không mất và không lặp sự kiện; snapshot dùng count()/sum() khớp shared/rules/counters.",
+  "firstCheck": "npm run test:transport:emu"
+}
