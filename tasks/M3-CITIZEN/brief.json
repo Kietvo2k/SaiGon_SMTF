@@ -1,0 +1,21 @@
+{
+  "task": "M3-CITIZEN",
+  "role": "code",
+  "branch": "plan12/m3-citizen",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-citizen",
+  "baseSha": "634906062d91cb56fd1baee90da2e370ab14255d",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M3-CITIZEN"],
+  "writablePaths": [
+    "tasks/M3-CITIZEN/",
+    "outputs/smart-traffic/web/src/routes/citizen/",
+    "outputs/smart-traffic/web/src/routes/citizen.tsx",
+    "outputs/smart-traffic/web/src/entries/citizen/",
+    "outputs/smart-traffic/web/src/data/citizen.ts",
+    "outputs/smart-traffic/web/src/i18n/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Đổi hồ sơ mẫu thì điểm GPLX /12, bộ đếm và biên lai đổi theo; vi phạm needs_review hiện \"Chờ cán bộ xác minh\" không có nút nộp; chỉ notified mới nộp VietQR và biên lai bằng số paid.",
+  "firstCheck": "npm run check"
+}
