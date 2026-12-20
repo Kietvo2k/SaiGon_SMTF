@@ -187,8 +187,9 @@ export function createBatchQueue32({
     inFlight = batch;
     let ok = false;
     let permanent = false;
+    let outcome = null;
     try {
-      await send(batch.map(entry => entry.record), { count: batch.length });
+      outcome = await send(batch.map(entry => entry.record), { count: batch.length });
       ok = true;
     } catch (error) {
       if (isPermanentError(error)) {
@@ -208,16 +209,35 @@ export function createBatchQueue32({
         return { sent: 0, ok: false, error };
       }
     }
+    // Lô hoãn (ví dụ 409 LEASE_REQUIRED): trả nguyên lô về đầu hàng đợi, không tính lỗi/backoff.
+    if (ok && outcome && typeof outcome === 'object' && outcome.deferred === true) {
+      restore(batch);
+      inFlight = [];
+      for (const key of batchKeys) inFlightKeys.delete(key);
+      if (!stopped && !paused && pending.length && pending.length >= maxRecords) schedule(0);
+      return { sent: 0, ok: true, deferred: true };
+    }
+    // Kết quả chi tiết { sent, deadLetters } cho lô được chấp nhận một phần / đưa dead-letter.
+    let sentCount = batch.length;
+    let deadCount = 0;
+    if (ok && outcome && typeof outcome === 'object'
+      && (typeof outcome.sent === 'number' || typeof outcome.deadLetters === 'number')) {
+      deadCount = Number.isFinite(outcome.deadLetters) ? Math.max(0, outcome.deadLetters) : 0;
+      sentCount = Number.isFinite(outcome.sent) ? Math.max(0, outcome.sent) : Math.max(0, batch.length - deadCount);
+      if (deadCount) stats.deadLetters += deadCount;
+    }
     inFlight = [];
     for (const key of batchKeys) inFlightKeys.delete(key);
     if (ok) {
-      stats.sentBatches += 1;
-      if (!permanent) stats.sentRecords += batch.length;
+      if (!permanent) {
+        if (sentCount > 0) stats.sentBatches += 1;
+        stats.sentRecords += permanent ? 0 : sentCount;
+      }
       retryBackoff = retryMinMs;
       retryAt = 0;
       if (pending.length) scheduleForPending();
     }
-    return { sent: batch.length, ok: true };
+    return { sent: sentCount, ok: true };
   };
 
   // Tuần tự hoá: mỗi lúc chỉ một lô bay; yêu cầu gọi trong lúc đang gửi dùng chung promise đó.

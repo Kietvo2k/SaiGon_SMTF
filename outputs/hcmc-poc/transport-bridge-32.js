@@ -13,7 +13,8 @@ export const STATION_VIEWING_LABEL = 'Đang xem';
 export const STATION_WRITING_LABEL = 'Đang ghi';
 export const STATION_BOOTING_LABEL = 'Đang kết nối';
 export const STATION_AUTH_STORAGE_KEY_32 = 'smtf:station:auth';
-export const STATION_BATCH_PATH_32 = '/api/station/batch';
+export const STATION_BATCH_PATH_32 = '/api/station/events';
+export const STATION_EVENTS_PATH_32 = '/api/station/events';
 
 const LOOPBACK_HOSTS_32 = ['127.0.0.1', 'localhost', '[::1]'];
 const DEFAULT_EMULATORS_32 = Object.freeze({ host: '127.0.0.1', auth: 9099, firestore: 8180, database: 9000 });
@@ -189,11 +190,17 @@ export function createOfflineRequestHandler32({ onBatch = null } = {}) {
   return async input => {
     const method = String(input && input.method || 'GET').toUpperCase();
     const path = String(input && input.path || '');
-    if (method === 'POST' && /\/station\/(?:batch|violations|heat|frames|metrics)(?:\/|$)/.test(path)) {
+    if (method === 'POST' && /\/station\/(?:events|batch|violations|heat|frames|metrics)(?:\/|$)/.test(path)) {
       try { if (typeof onBatch === 'function') onBatch(input.body); } catch { /* bỏ qua */ }
       const body = input && input.body && typeof input.body === 'object' ? input.body : {};
-      const accepted = Array.isArray(body.violations) ? body.violations.length : 0;
-      return { ok: true, offline: true, accepted };
+      const events = Array.isArray(body.events) ? body.events : [];
+      const violations = Array.isArray(body.violations) ? body.violations : [];
+      const accepted = events.length || violations.length;
+      const items = events.map((event, index) => ({
+        id: event && event.violation && event.violation.id ? event.violation.id : `offline-${index + 1}`,
+        seq: index + 1,
+      }));
+      return { ok: true, offline: true, accepted, created: items.length, skipped: [], first_seq: items.length ? 1 : null, last_seq: items.length ? items.length : null, items };
     }
     if (method === 'GET' && /\/health$/.test(path)) return { ok: true, offline: true };
     const ApiErrorCtor = loadedSharedModule32 && loadedSharedModule32.ApiError;
@@ -310,6 +317,37 @@ export async function readCommandFromTransport32(transport, commandId) {
     return snapshot.val();
   } catch {
     return null;
+  }
+}
+
+// Ghi một nhánh RTDB qua kết nối Firebase của transport (trạm giữ lease ghi live/segments theo rules).
+// Trả true khi đã ghi; false khi bản memory/ngoại tuyến không có RTDB hoặc ghi lỗi (không ném).
+export async function writeRtdbPatch32(transport, path, patch, { update = false } = {}) {
+  if (!transport) return false;
+  try {
+    if (typeof transport.writeRtdb === 'function') {
+      await transport.writeRtdb(path, patch, { update });
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  const db = typeof transport.databaseInstance === 'function' ? transport.databaseInstance() : null;
+  if (!db) return false;
+  try {
+    if (loadedSharedModule32 && typeof loadedSharedModule32.writeRtdbPath32 === 'function') {
+      const ok = await loadedSharedModule32.writeRtdbPath32(transport, path, patch, { update });
+      if (ok === false) return false;
+      if (transport.metrics && typeof transport.metrics.rtdbWrites === 'number') transport.metrics.rtdbWrites += 1;
+      return true;
+    }
+    const mod = await import('firebase/database');
+    if (update) await mod.update(mod.ref(db, path), patch);
+    else await mod.set(mod.ref(db, path), patch);
+    if (transport.metrics && typeof transport.metrics.rtdbWrites === 'number') transport.metrics.rtdbWrites += 1;
+    return true;
+  } catch {
+    return false;
   }
 }
 
