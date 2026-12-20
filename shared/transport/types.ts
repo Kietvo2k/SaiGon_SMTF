@@ -147,6 +147,27 @@ export interface CommandResult {
   raw?: unknown;
 }
 
+export interface ListQueryInput {
+  collection: 'violations' | 'complaints' | 'payments' | 'officers' | 'events' | string;
+  where?: Array<{
+    field: string;
+    op: '==' | '!=' | '<' | '<=' | '>' | '>=' | 'in' | 'not-in' | 'array-contains';
+    value: unknown;
+  }>;
+  orderBy?: { field: string; direction?: 'asc' | 'desc' };
+  /** Số mục mỗi trang; mặc định 20, tối đa 100. */
+  limit?: number;
+  /** Con trỏ phân trang lấy từ nextCursor của trang trước. */
+  cursor?: string;
+}
+
+export interface ListPage<T> {
+  items: T[];
+  limit: number;
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 export interface TrafficTransport {
   request<T>(input: RequestInput): Promise<T>;
   subscribe(
@@ -158,6 +179,8 @@ export interface TrafficTransport {
   acquireStation(): Promise<StationLease>;
   releaseStation(): Promise<void>;
   sendCommand(input?: CommandInput): Promise<CommandResult>;
+  /** Danh sách Firestore cho cán bộ/công dân đã đăng nhập: luôn có limit và phân trang. */
+  list<T = Record<string, unknown>>(input: ListQueryInput): Promise<ListPage<T>>;
 }
 
 export interface PublicSessionWriteResult {
@@ -173,16 +196,25 @@ export interface PublicSession {
   close(): void;
 }
 
-// Bộ đếm lượt đọc/ghi dùng cho test ngân sách QUOTA-01; đơn vị: lượt doc/query của Firestore, lượt đọc/ghi RTDB.
+// Bộ đếm lượt đọc/ghi dùng cho test ngân sách QUOTA-01; đơn vị: lượt doc/query của Firestore, lượt đọc/ghi RTDB, byte tải RTDB.
 export interface TransportMetrics {
   firestoreReads: number;
   firestoreWrites: number;
   rtdbReads: number;
   rtdbWrites: number;
+  rtdbBytesDownloaded: number;
+  rtdbConnectionsPeak: number;
 }
 
 export function createMetrics(): TransportMetrics {
-  return { firestoreReads: 0, firestoreWrites: 0, rtdbReads: 0, rtdbWrites: 0 };
+  return {
+    firestoreReads: 0,
+    firestoreWrites: 0,
+    rtdbReads: 0,
+    rtdbWrites: 0,
+    rtdbBytesDownloaded: 0,
+    rtdbConnectionsPeak: 0,
+  };
 }
 
 export type ApiErrorDetail = unknown;

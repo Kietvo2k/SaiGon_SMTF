@@ -16,6 +16,8 @@ import { HttpError } from '../../server/lib/http.ts';
 import { normalizeViolationAmounts } from '../../server/lib/amounts.ts';
 import { isTransactionAborted, runTransactionWithRetry } from '../../server/lib/transactions.ts';
 import { startApiServer } from '../../scripts/dev/api-dev.mjs';
+import { summarizeCounters } from '../../shared/rules/counters.ts';
+import { countersFromLiveSummary } from '../../shared/transport/live.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PROJECT_ID = process.env.GCLOUD_PROJECT || 'demo-smtf';
@@ -106,14 +108,27 @@ async function putViolation(id, overrides = {}) {
   return record;
 }
 
+async function allEvents() {
+  const snap = await db.collection('events').get();
+  const list = [];
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (Array.isArray(data.events)) {
+      list.push(...data.events.map(item => ({ ...item })));
+    } else {
+      list.push({ seq: Number(data.seq ?? doc.id), ...data });
+    }
+  }
+  return list;
+}
+
 async function latestSeq() {
-  const snap = await db.collection('events').orderBy('seq', 'desc').limit(1).get();
-  return snap.empty ? 0 : Number(snap.docs[0].get('seq'));
+  const events = await allEvents();
+  return events.reduce((max, event) => Math.max(max, Number(event.seq) || 0), 0);
 }
 
 async function eventsFor(targetId) {
-  const snap = await db.collection('events').where('target_id', '==', targetId).get();
-  return snap.docs.map(doc => doc.data());
+  return (await allEvents()).filter(event => event.target_id === targetId);
 }
 
 before(async () => {
@@ -489,11 +504,11 @@ test('seq tăng liên tục không trùng khi ghi đồng thời nhiều chuyể
   const seqs = responses.map(response => response.body.seq).sort((a, b) => a - b);
   assert.deepEqual(seqs, Array.from({ length: count }, (_, index) => baseSeq + index + 1));
 
-  const snap = await db.collection('events').where('seq', '>', baseSeq).get();
-  const events = snap.docs.map(doc => doc.data()).sort((a, b) => a.seq - b.seq);
-  assert.equal(events.length, count);
-  assert.deepEqual(events.map(event => event.seq), Array.from({ length: count }, (_, index) => baseSeq + index + 1));
-  assert.deepEqual(new Set(events.map(event => event.target_id)).size, count);
+  const events = await allEvents();
+  const created = events.filter(event => event.seq > baseSeq).sort((a, b) => a.seq - b.seq);
+  assert.equal(created.length, count);
+  assert.deepEqual(created.map(event => event.seq), Array.from({ length: count }, (_, index) => baseSeq + index + 1));
+  assert.deepEqual(new Set(created.map(event => event.target_id)).size, count);
 });
 
 test('lệnh RTDB: cần lease trạm, chỉ huy/admin, trùng command_id trả kết quả cũ, quá 10 giây thành expired', async () => {
@@ -619,7 +634,7 @@ test('cron cleanup chỉ xoá sessions/* cũ hơn 24 giờ và đánh expired l�
 test('api-dev dựng server node:http chuyển request sang cùng handler với CORS', async () => {
   let server = null;
   let port = 0;
-  for (let candidate = 8920; candidate <= 8929 && !server; candidate += 1) {
+  for (let candidate = 8930; candidate <= 8939 && !server; candidate += 1) {
     try {
       server = await startApiServer({ port: candidate, host: '127.0.0.1' });
       port = candidate;
@@ -627,7 +642,7 @@ test('api-dev dựng server node:http chuyển request sang cùng handler với 
       if (error?.code !== 'EADDRINUSE') throw error;
     }
   }
-  assert.ok(server, 'không còn cổng trống trong 8920–8929');
+  assert.ok(server, 'không còn cổng trống trong 8930–8939');
   try {
     const health = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { origin: 'http://localhost:5173' } });
     assert.equal(health.status, 200);
@@ -708,8 +723,7 @@ test('thanh toán song song: chỉ một lần thành công; fine_vnd = 0 bị t
   assert.equal(paymentsSnap.size, 1);
   assert.match(paymentsSnap.docs[0].id, /^citizen1_TX-CP-[AB]$/);
   assert.equal((await db.collection('violations').doc('V-CP').get()).get('status'), 'paid');
-  const eventSnap = await db.collection('events').where('target_type', '==', 'payment').get();
-  const cpEvents = eventSnap.docs.filter(doc => doc.get('payload.violation_id') === 'V-CP');
+  const cpEvents = (await allEvents()).filter(event => event.target_type === 'payment' && event.payload?.violation_id === 'V-CP');
   assert.equal(cpEvents.length, 1);
 
   await putViolation('V-ZERO', { status: 'notified', violation_code: 'LANE', vehicle_class: 'car' });
@@ -765,6 +779,10 @@ test('POST /api/station/events: trạm giữ lease gửi lô ≤ 20, cấp seq c
   assert.equal((await call('POST', '/api/station/events', { token: stationToken, body: { events: tooMany } })).status, 422);
   assert.equal((await call('POST', '/api/station/events', { token: stationToken, body: { events: [] } })).status, 422);
 
+  // Số nền lại theo Firestore hiện tại (các test trên ghi trực tiếp violations qua admin).
+  await rtdb.ref('live/summary').remove();
+  const pendingBefore = (await db.collection('violations').where('status', '==', 'needs_review').get()).size;
+
   const created = await call('POST', '/api/station/events', { token: stationToken, body: batch });
   assert.equal(created.status, 200, created.text);
   assert.equal(created.body.created, 3);
@@ -775,23 +793,60 @@ test('POST /api/station/events: trạm giữ lease gửi lô ≤ 20, cấp seq c
   assert.equal(v1.status, 'needs_review');
   assert.equal(v1.fine_vnd, 6000000);
   assert.equal(v1.points, 4);
+  assert.equal(v1.seq, baseSeq + 1, 'ghi seq vào chính tài liệu vi phạm');
   const v2 = (await db.collection('violations').doc('ST-V2').get()).data();
   assert.equal(v2.fine_vnd, 0, 'chưa xác minh thì fine_vnd 0');
   assert.equal(v2.points, 0, 'chưa xác minh thì points 0');
+  assert.equal(v2.seq, baseSeq + 2);
   const v3 = (await db.collection('violations').doc('ST-V3').get()).data();
   assert.equal(v3.fine_vnd, 18000000);
   assert.equal(v3.points, 4);
+  assert.equal(v3.seq, baseSeq + 3);
 
-  const eventSnap = await db.collection('events').where('seq', '>', baseSeq).get();
-  assert.equal(eventSnap.size, 3);
-  const seqs = eventSnap.docs.map(doc => Number(doc.get('seq'))).sort((a, b) => a - b);
-  assert.deepEqual(seqs, [baseSeq + 1, baseSeq + 2, baseSeq + 3]);
-  for (const doc of eventSnap.docs) {
-    assert.equal(doc.get('type'), 'violation.created');
-    assert.equal(doc.get('role'), 'station');
-    assert.equal(doc.get('actor'), 'station-3d');
+  // Một tài liệu events cho cả lô (mảng 3 mục), không phải một tài liệu mỗi sự kiện.
+  const eventSnap = await db.collection('events').orderBy('seq', 'desc').limit(1).get();
+  assert.equal(eventSnap.size, 1);
+  const batchDoc = eventSnap.docs[0].data();
+  assert.equal(batchDoc.seq, baseSeq + 1);
+  assert.equal(batchDoc.seq_max, baseSeq + 3);
+  assert.equal(batchDoc.count, 3);
+  assert.equal(Array.isArray(batchDoc.events) && batchDoc.events.length, 3);
+  const events = batchDoc.events.slice().sort((a, b) => a.seq - b.seq);
+  assert.deepEqual(events.map(event => event.seq), [baseSeq + 1, baseSeq + 2, baseSeq + 3]);
+  for (const event of events) {
+    assert.equal(event.type, 'violation.created');
+    assert.equal(event.role, 'station');
+    assert.equal(event.actor, 'station-3d');
   }
   assert.equal((await db.collection('counters').doc('events').get()).get('value'), baseSeq + 3);
+
+  // live/events: tóm tắt công khai, không biển số/dữ liệu cá nhân; live/summary tăng theo trạng thái.
+  const liveEvents = (await rtdb.ref('live/events').once('value')).val() || {};
+  const liveList = Object.values(liveEvents);
+  for (const id of ['ST-V1', 'ST-V2', 'ST-V3']) {
+    const entry = liveList.find(item => item && item.id === id);
+    assert.ok(entry, `live/events phải có tóm tắt ${id}`);
+    assert.deepEqual(Object.keys(entry).sort(), ['at', 'code', 'id', 'node', 'seq', 'type']);
+    assert.equal(entry.type, 'violation.created');
+    assert.equal(entry.node, 'HX-01');
+    assert.equal(JSON.stringify(entry).includes('51K-888.88'), false, 'live/events không có biển số');
+    assert.equal('plate' in entry || 'owner_phone' in entry || 'owner_name' in entry, false);
+  }
+  const summaryAfter = (await rtdb.ref('live/summary').once('value')).val();
+  assert.equal(summaryAfter.byStatus.needs_review, pendingBefore + 3);
+  assert.equal(summaryAfter.last_seq, baseSeq + 3);
+
+  // GET /api/live công khai: summary + 50 sự kiện cuối, Cache-Control cho CDN.
+  const liveResponse = await call('GET', '/api/live');
+  assert.equal(liveResponse.status, 200, liveResponse.text);
+  assert.equal(
+    liveResponse.headers.get('cache-control'),
+    's-maxage=5, stale-while-revalidate=25',
+  );
+  assert.equal(liveResponse.body.summary.byStatus.needs_review, pendingBefore + 3);
+  assert.ok(Array.isArray(liveResponse.body.events));
+  assert.ok(liveResponse.body.events.length <= 50);
+  assert.ok(liveResponse.body.events.some(item => item.id === 'ST-V1' && item.seq === baseSeq + 1));
 
   // Gửi lại cùng lô: bỏ qua bản ghi đã có, không cấp seq mới.
   const resent = await call('POST', '/api/station/events', { token: stationToken, body: batch });
@@ -805,6 +860,64 @@ test('POST /api/station/events: trạm giữ lease gửi lô ≤ 20, cấp seq c
   const noLease = await call('POST', '/api/station/events', { token: stationToken, body: batch });
   assert.equal(noLease.status, 409);
   assert.equal(noLease.body.error.code, 'LEASE_REQUIRED');
+});
+
+test('live/summary tăng theo chuyển trạng thái bằng increment và luôn khớp bộ đếm Firestore', async () => {
+  await rtdb.ref('live/summary').remove();
+  const stationToken = await idToken('station-3d');
+  await rtdb.ref('station/lease').set({ holder: 'station-3d', expires_at: Date.now() + 120_000 });
+  const now = new Date().toISOString();
+  const created = await call('POST', '/api/station/events', {
+    token: stationToken,
+    body: {
+      events: [{
+        violation: {
+          id: 'V-LIVE-SUM',
+          violation_code: 'RED-LIGHT',
+          vehicle_class: 'car',
+          plate: '51K-888.88',
+          occurred_at: now,
+          node_id: 'HX-01',
+          camera_id: 'CAM-HX-001',
+        },
+      }],
+    },
+  });
+  assert.equal(created.status, 200, created.text);
+  async function assertSummaryMatchesFirestore(label) {
+    const raw = (await rtdb.ref('live/summary').once('value')).val();
+    const actual = countersFromLiveSummary(raw);
+    const docs = (await db.collection('violations').get()).docs.map(doc => doc.data());
+    const expected = summarizeCounters(docs);
+    assert.deepEqual(actual, expected, `live/summary khớp Firestore sau ${label}`);
+    assert.equal(raw.last_seq, await latestSeq(), `last_seq khớp sau ${label}`);
+    return actual;
+  }
+  const afterCreate = await assertSummaryMatchesFirestore('tạo vi phạm');
+  assert.equal(afterCreate.pendingReview >= 1, true);
+
+  const confirmed = await call('POST', '/api/violations/V-LIVE-SUM/transition', {
+    as: 'officer1', body: { to: 'confirmed' },
+  });
+  assert.equal(confirmed.status, 200, confirmed.text);
+  const afterConfirm = await assertSummaryMatchesFirestore('confirmed');
+  assert.equal(afterConfirm.licensePointsUsed >= 4, true);
+
+  const notified = await call('POST', '/api/violations/V-LIVE-SUM/transition', {
+    as: 'officer1', body: { to: 'notified' },
+  });
+  assert.equal(notified.status, 200, notified.text);
+  const afterNotify = await assertSummaryMatchesFirestore('notified');
+  assert.equal(afterNotify.due >= 1, true);
+  assert.equal(afterNotify.dueAmount > 0, true);
+
+  const paid = await call('POST', '/api/payments', {
+    as: 'citizen1', body: { violation_id: 'V-LIVE-SUM', transaction_id: 'TX-LIVE-SUM' },
+  });
+  assert.equal(paid.status, 200, paid.text);
+  const afterPay = await assertSummaryMatchesFirestore('paid');
+  assert.equal(afterPay.paidAmount > 0, true);
+  assert.equal(afterPay.completed >= 1, true);
 });
 
 test('transaction ABORTED thử lại tối đa 3 lần', async () => {

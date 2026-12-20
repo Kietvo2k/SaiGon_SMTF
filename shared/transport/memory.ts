@@ -4,6 +4,9 @@
 import { CAMERAS, CLUSTERS } from '../gen/catalog.ts';
 import { summarizeCounters } from '../rules/counters.ts';
 import type { CounterViolation } from '../rules/counters.ts';
+import { LIVE_EVENTS_LIMIT, LIVE_POLL_MS } from './budget.ts';
+import { liveEventList, normalizeLiveSummary } from './live.ts';
+import type { LiveEventSummary } from './live.ts';
 import {
   ApiError,
   COMMAND_EXPIRED_REASON,
@@ -27,6 +30,8 @@ import type {
   EventTargetLike,
   JunctionState,
   KpiState,
+  ListPage,
+  ListQueryInput,
   PublicSessionWriteResult,
   RequestInput,
   RouteState,
@@ -65,6 +70,8 @@ export interface MemoryTransportOptions {
   commandTimeoutMs?: number;
   metrics?: TransportMetrics;
   onLeaseLost?: (event: { reason_code: string; holder: string }) => void;
+  lite?: boolean;
+  livePollMs?: number;
 }
 
 export interface MemoryTransport extends TrafficTransport {
@@ -91,6 +98,10 @@ interface MemorySubscriber {
   cursor: number;
   closed: boolean;
   scheduled: boolean;
+  skipInitialHistory: boolean;
+  pollTimer: ReturnType<typeof setInterval> | null;
+  pollInFlight: boolean;
+  pollNow: (() => void) | null;
 }
 
 interface MemoryCommandRecord extends Record<string, unknown> {
@@ -105,7 +116,14 @@ function clone<T>(value: T): T {
 }
 
 function defaultMetric(): TransportMetrics {
-  return { firestoreReads: 0, firestoreWrites: 0, rtdbReads: 0, rtdbWrites: 0 };
+  return {
+    firestoreReads: 0,
+    firestoreWrites: 0,
+    rtdbReads: 0,
+    rtdbWrites: 0,
+    rtdbBytesDownloaded: 0,
+    rtdbConnectionsPeak: 0,
+  };
 }
 
 function defaultJunctions(): JunctionState[] {
@@ -180,6 +198,7 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     nextSeq = Math.max(nextSeq, seq + 1);
   }
   events.sort((a, b) => a.seq - b.seq);
+  if (events.length > LIVE_EVENTS_LIMIT) events.splice(0, events.length - LIVE_EVENTS_LIMIT);
 
   let lastSeq: number | null = baseSnapshot.last_seq ?? null;
   let currentLease: { holder: string; expires_at: number } | null = null;
@@ -188,6 +207,8 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
   let leaseLostNotified = false;
   let offline = false;
   let disposed = false;
+  const liteMode = options.lite === true;
+  const livePollMs = options.livePollMs ?? LIVE_POLL_MS;
 
   const subscribers = new Set<MemorySubscriber>();
   const commands = new Map<string, MemoryCommandRecord>();
@@ -204,25 +225,125 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     return events.length ? events[events.length - 1].seq : 0;
   }
 
+  function deliverEnvelope(sub: MemorySubscriber, envelope: EventEnvelope): void {
+    if (sub.closed || envelope.seq <= sub.cursor) return;
+    sub.cursor = envelope.seq;
+    if (lastSeq === null || envelope.seq > lastSeq) persistSeq(envelope.seq);
+    if (!topicMatches(envelope.event, sub.topic, envelope.data)) return;
+    try {
+      sub.listener(clone(envelope));
+    } catch (error) {
+      setTimeout(() => {
+        throw error;
+      }, 0);
+    }
+  }
+
+  function envelopeFromLive(item: LiveEventSummary): EventEnvelope {
+    return {
+      event: item.type,
+      t: item.at,
+      seq: item.seq,
+      data: { id: item.id, seq: item.seq, type: item.type, code: item.code, node: item.node, at: item.at },
+    };
+  }
+
+  function stopPolling(sub: MemorySubscriber): void {
+    if (sub.pollTimer) {
+      clearInterval(sub.pollTimer);
+      sub.pollTimer = null;
+    }
+    sub.pollInFlight = false;
+    sub.pollNow = null;
+  }
+
+  function startPolling(sub: MemorySubscriber): void {
+    if (sub.closed || disposed || sub.pollTimer) return;
+    const pollOnce = async (): Promise<void> => {
+      if (sub.closed || disposed || sub.pollInFlight) return;
+      sub.pollInFlight = true;
+      try {
+        const response = await request<Record<string, unknown>>({ method: 'GET', path: '/api/live' });
+        if (sub.closed || disposed) return;
+        const body = response && typeof response === 'object' ? response : {};
+        const summary = normalizeLiveSummary(body.summary);
+        const list = liveEventList(body.events);
+        const rawLast = Number(body.last_seq);
+        const maxSeq = Math.max(
+          Number.isFinite(rawLast) && rawLast > 0 ? Math.floor(rawLast) : 0,
+          summary?.last_seq ?? 0,
+          list.length ? list[list.length - 1].seq : 0,
+        );
+        if (sub.skipInitialHistory) {
+          sub.skipInitialHistory = false;
+          if (maxSeq > sub.cursor) {
+            sub.cursor = maxSeq;
+            if (lastSeq === null || maxSeq > lastSeq) persistSeq(maxSeq);
+          }
+        } else if (maxSeq > sub.cursor && maxSeq - sub.cursor > LIVE_EVENTS_LIMIT) {
+          try {
+            const snap = await snapshot();
+            if (!sub.closed && typeof snap.last_seq === 'number' && snap.last_seq > sub.cursor) {
+              sub.cursor = snap.last_seq;
+              if (lastSeq === null || snap.last_seq > lastSeq) persistSeq(snap.last_seq);
+            }
+          } catch {
+            // Giữ các sự kiện còn trong vòng đệm.
+          }
+        }
+        for (const item of list) {
+          if (sub.closed || disposed) return;
+          if (item.seq <= sub.cursor) continue;
+          deliverEnvelope(sub, envelopeFromLive(item));
+        }
+      } catch {
+        // Endpoint dự phòng lỗi: thử lại nhịp sau.
+      } finally {
+        sub.pollInFlight = false;
+      }
+    };
+    sub.pollNow = () => {
+      void pollOnce();
+    };
+    sub.pollTimer = setInterval(() => {
+      void pollOnce();
+    }, livePollMs);
+    if (typeof (sub.pollTimer as { unref?: () => void }).unref === 'function') {
+      (sub.pollTimer as { unref: () => void }).unref();
+    }
+    void pollOnce();
+  }
+
   function scheduleDelivery(sub: MemorySubscriber): void {
     if (sub.closed || disposed || sub.scheduled || offline) return;
+    if (liteMode) {
+      startPolling(sub);
+      return;
+    }
     sub.scheduled = true;
     queueMicrotask(() => {
       sub.scheduled = false;
       if (sub.closed || disposed || offline) return;
-      for (const envelope of events) {
-        if (envelope.seq <= sub.cursor) continue;
-        sub.cursor = envelope.seq;
-        if (lastSeq === null || envelope.seq > lastSeq) persistSeq(envelope.seq);
-        if (!topicMatches(envelope.event, sub.topic, envelope.data)) continue;
-        if (sub.closed) return;
-        try {
-          sub.listener(clone(envelope));
-        } catch (error) {
-          setTimeout(() => {
-            throw error;
-          }, 0);
+      const maxSeq = maxEventSeq();
+      if (!sub.skipInitialHistory && maxSeq > sub.cursor && maxSeq - sub.cursor > LIVE_EVENTS_LIMIT) {
+        // Khoảng hở vượt N: gọi snapshot() một lần rồi đồng bộ tiếp.
+        void snapshot().then(snap => {
+          if (sub.closed || disposed) return;
+          sub.cursor = Math.max(sub.cursor, snap.last_seq);
+          scheduleDelivery(sub);
+        }).catch(() => {});
+        return;
+      }
+      if (sub.skipInitialHistory) {
+        sub.skipInitialHistory = false;
+        if (maxSeq > sub.cursor) {
+          sub.cursor = maxSeq;
+          if (lastSeq === null || maxSeq > lastSeq) persistSeq(maxSeq);
         }
+      }
+      for (const envelope of events) {
+        if (sub.closed) return;
+        deliverEnvelope(sub, envelope);
       }
     });
   }
@@ -237,6 +358,7 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     };
     events.push(envelope);
     events.sort((a, b) => a.seq - b.seq);
+    if (events.length > LIVE_EVENTS_LIMIT) events.splice(0, events.length - LIVE_EVENTS_LIMIT);
     nextSeq = Math.max(nextSeq, seq + 1);
     revision += 1;
     if (!offline) {
@@ -247,6 +369,7 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
 
   function subscribe(listener: (message: EventEnvelope) => void, subscribeOptions: SubscribeOptions = {}): () => void {
     const stored = lastSeq ?? readStoredSeq(storage, storageKey);
+    const hasStart = subscribeOptions.sinceSeq !== undefined || stored !== null;
     const start = subscribeOptions.sinceSeq ?? stored ?? 0;
     const sub: MemorySubscriber = {
       listener,
@@ -254,12 +377,17 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
       cursor: Number.isFinite(start) && start >= 0 ? start : 0,
       closed: false,
       scheduled: false,
+      skipInitialHistory: !hasStart,
+      pollTimer: null,
+      pollInFlight: false,
+      pollNow: null,
     };
     subscribers.add(sub);
     scheduleDelivery(sub);
     return () => {
       if (sub.closed) return;
       sub.closed = true;
+      stopPolling(sub);
       subscribers.delete(sub);
     };
   }
@@ -267,7 +395,11 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
   function resync(): void {
     for (const sub of subscribers) {
       if (sub.closed) continue;
-      sub.cursor = lastSeq ?? readStoredSeq(storage, storageKey) ?? sub.cursor;
+      if (liteMode) {
+        sub.pollNow?.();
+        continue;
+      }
+      sub.skipInitialHistory = false;
       scheduleDelivery(sub);
     }
   }
@@ -618,10 +750,88 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     }
   }
 
+  function compareValues(left: unknown, right: unknown): number {
+    if (typeof left === 'number' && typeof right === 'number') return left - right;
+    return String(left ?? '').localeCompare(String(right ?? ''));
+  }
+
+  function matchesWhere(item: Record<string, unknown>, filter: NonNullable<ListQueryInput['where']>[number]): boolean {
+    const value = item[filter.field];
+    switch (filter.op) {
+      case '==': return value === filter.value;
+      case '!=': return value !== filter.value;
+      case '<': return compareValues(value, filter.value) < 0;
+      case '<=': return compareValues(value, filter.value) <= 0;
+      case '>': return compareValues(value, filter.value) > 0;
+      case '>=': return compareValues(value, filter.value) >= 0;
+      case 'in': return Array.isArray(filter.value) && filter.value.includes(value);
+      case 'not-in': return Array.isArray(filter.value) && !filter.value.includes(value);
+      case 'array-contains': return Array.isArray(value) && value.includes(filter.value);
+      default: return true;
+    }
+  }
+
+  async function list<T = Record<string, unknown>>(input: ListQueryInput): Promise<ListPage<T>> {
+    const requested = Number(input.limit);
+    const pageLimit = Number.isFinite(requested) && requested > 0
+      ? Math.min(100, Math.floor(requested))
+      : 20;
+    let source: Array<Record<string, unknown>>;
+    if (input.collection === 'events') {
+      source = events.map(item => ({
+        id: String(item.seq).padStart(4, '0'),
+        seq: item.seq,
+        type: item.event,
+        at: item.t,
+        payload: clone(item.data),
+      }));
+    } else if (input.collection === 'violations') {
+      source = violations.map(item => clone(item) as unknown as Record<string, unknown>);
+    } else {
+      source = [];
+    }
+    let filtered = source.filter(item => (input.where ?? []).every(filter => matchesWhere(item, filter)));
+    const defaultField = input.collection === 'events'
+      ? 'seq'
+      : input.collection === 'violations' ? 'occurred_at' : 'created_at';
+    const order = input.orderBy ?? { field: defaultField, direction: input.collection === 'events' ? 'asc' : 'desc' };
+    const direction = order.direction === 'asc' ? 'asc' : 'desc';
+    filtered.sort((a, b) => {
+      const cmp = compareValues(a[order.field], b[order.field]);
+      return direction === 'asc' ? cmp : -cmp;
+    });
+    if (input.cursor) {
+      try {
+        const parsed = JSON.parse(input.cursor) as { field?: unknown; value?: unknown };
+        if (parsed && parsed.field === order.field) {
+          filtered = filtered.filter(item => {
+            const cmp = compareValues(item[order.field], parsed.value);
+            return direction === 'asc' ? cmp > 0 : cmp < 0;
+          });
+        }
+      } catch {
+        // Bỏ qua con trỏ hỏng.
+      }
+    }
+    const hasMore = filtered.length > pageLimit;
+    const page = filtered.slice(0, pageLimit);
+    const items = page.map(item => ({ id: item.id, ...item })) as unknown as T[];
+    let nextCursor: string | null = null;
+    if (hasMore && page.length) {
+      const last = page[page.length - 1];
+      const value = last[order.field];
+      if (value !== undefined && value !== null) nextCursor = JSON.stringify({ field: order.field, value });
+    }
+    return { items, limit: pageLimit, nextCursor, hasMore };
+  }
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
-    for (const sub of subscribers) sub.closed = true;
+    for (const sub of subscribers) {
+      sub.closed = true;
+      stopPolling(sub);
+    }
     subscribers.clear();
     stopRenewal();
     unbindPagehide();
@@ -643,6 +853,7 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     acquireStation,
     releaseStation,
     sendCommand,
+    list,
     emit,
     ackCommand,
     autoAckNextCommand,

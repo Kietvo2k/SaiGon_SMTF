@@ -417,6 +417,42 @@ test('RTDB live/*: mọi người đăng nhập đọc được (kể cả anony
   await assertSucceeds(citizenDb.ref('live/kpi').get());
 });
 
+test('RTDB live/events và live/summary chỉ Function (admin SDK) ghi, ai cũng đọc; live/segments trạm giữ lease ghi được', async () => {
+  const now = Date.now();
+  await seedDatabase({
+    'station/lease': { holder: 'station-b', expires_at: now + 30000 },
+    'live/events/5': { id: 'V5', seq: 5, type: 'violation.created', code: 'RED-LIGHT', node: 'HX-01', at: '2026-12-20T00:00:00.000Z' },
+    'live/summary': { byStatus: { needs_review: 1 }, totalAmount: 0, dueAmount: 0, paidAmount: 0, licensePointsUsed: 0, last_seq: 5 },
+    'live/segments/HX-01': { density: 0.4 },
+  });
+
+  const anonDb = anonymous('anon-read').database();
+  const unauthDb = testEnv.unauthenticatedContext().database();
+  const citizenDb = citizen('citizen1').database();
+  const officerDb = officer('officer1').database();
+  const stationB = station('station-b').database();
+  const stationA = station('station-a').database();
+
+  // Ai cũng đọc được (kể cả chưa đăng nhập/anonymous).
+  for (const db of [anonDb, unauthDb, citizenDb, officerDb, stationB]) {
+    await assertSucceeds(db.ref('live/events/5').get());
+    await assertSucceeds(db.ref('live/summary').get());
+    await assertSucceeds(db.ref('live/segments/HX-01').get());
+  }
+
+  // live/events và live/summary chỉ Function ghi: mọi client, kể cả trạm giữ lease, đều bị từ chối.
+  for (const db of [anonDb, citizenDb, officerDb, stationB]) {
+    await assertFails(db.ref('live/events/6').set({ id: 'V6', seq: 6, type: 'violation.created' }));
+    await assertFails(db.ref('live/summary').set({ byStatus: { needs_review: 0 }, totalAmount: 0, lastSeq: 6 }));
+    await assertFails(db.ref('live/summary/byStatus/needs_review').set(99));
+  }
+
+  // live/segments: chỉ trạm đang giữ lease ghi được.
+  await assertSucceeds(stationB.ref('live/segments/HX-01').set({ density: 0.6 }));
+  await assertFails(stationA.ref('live/segments/HX-01').set({ density: 0.9 }));
+  await assertFails(anonDb.ref('live/segments/HX-01').set({ density: 0.9 }));
+});
+
 test('RTDB station/lease: trống thì chiếm được; lease hết hạn thì tab khác chiếm được', async () => {
   const now = Date.now();
   const stationA = station('station-a').database();

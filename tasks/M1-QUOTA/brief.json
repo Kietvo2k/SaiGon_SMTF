@@ -1,0 +1,35 @@
+{
+  "task": "M1-QUOTA",
+  "role": "code",
+  "branch": "plan12/m1-quota",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-quota",
+  "baseSha": "db40fa9ce24a268848ea95c7229ad148a42ce6df",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-QUOTA"],
+  "writablePaths": [
+    "server/",
+    "api/",
+    "shared/transport/",
+    "firebase/database.rules.json",
+    "firebase/firestore.rules",
+    "firebase/firestore.indexes.json",
+    "firebase/test/",
+    "shared/test/transport-firebase.test.mjs",
+    "shared/test/transport-memory.test.mjs",
+    "shared/test/transport-quota.test.mjs",
+    "shared/test/transport-index.test.mjs",
+    "shared/test/transport-live.test.mjs",
+    "server/test/",
+    "docs/agent/PLAN-2026-12.md",
+    "firebase.quota-test.json",
+    "tasks/M1-QUOTA/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M1-QUOTA/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "RTDB từ chối kết nối hoặc ?lite=1 thì client chuyển sang poll GET /api/live mỗi 10 giây; khoảng hở seq vượt N=200 thì gọi snapshot() một lần.",
+  "firstCheck": "npm run test:shared"
+}

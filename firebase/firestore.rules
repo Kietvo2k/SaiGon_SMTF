@@ -62,7 +62,7 @@ service cloud.firestore {
           'vehicle_color', 'vehicle_id', 'cycle_id', 'owner_name', 'owner_phone',
           'is_scenario_plate', 'occurred_at', 'node_id', 'node_osm_id', 'node_label',
           'camera_id', 'confidence', 'penalty', 'sim', 'created_at', 'updated_at',
-          'fine_vnd', 'points', 'excess_kmh', 'signal'
+          'fine_vnd', 'points', 'excess_kmh', 'signal', 'seq'
         ])
         && d.keys().hasAll([
           'id', 'violation_code', 'status', 'plate', 'vehicle_class',
@@ -70,6 +70,7 @@ service cloud.firestore {
         ])
         && d.fine_vnd is number && d.fine_vnd >= 0
         && d.points is number && d.points >= 0
+        && (!('seq' in d) || (d.seq is int && d.seq > 0))
         && d.status == 'needs_review'
         && smallString(d.id, 80)
         && smallString(d.plate, 24)

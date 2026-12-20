@@ -9,7 +9,6 @@ import { initializeApp as initAdminApp, deleteApp as deleteAdminApp } from 'fire
 import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { getDatabase as getAdminDatabase } from 'firebase-admin/database';
-import { disableNetwork, enableNetwork } from 'firebase/firestore';
 import {
   ApiError,
   COMMAND_EXPIRED_REASON,
@@ -137,6 +136,47 @@ async function seedEvent(seq, type, payload = {}) {
     target_id: `T-${seq}`,
     payload,
   });
+}
+
+async function seedLiveEvent(seq, type, overrides = {}) {
+  const item = {
+    id: `V-${seq}`,
+    seq,
+    type,
+    code: 'RED-LIGHT',
+    node: 'HX-01',
+    at: new Date(Date.UTC(2026, 11, 20, 0, 0, seq)).toISOString(),
+    ...overrides,
+  };
+  await adminRtdb.ref(`live/events/${seq}`).set(item);
+  return item;
+}
+
+async function seedLiveSummary(overrides = {}) {
+  const byStatus = {
+    needs_review: 0,
+    confirmed: 0,
+    notified: 1,
+    paid: 0,
+    appealed: 0,
+    upheld: 0,
+    cancelled: 0,
+    dismissed: 0,
+    ...(overrides.byStatus || {}),
+  };
+  const summary = {
+    byStatus,
+    totalAmount: 0,
+    dueAmount: 0,
+    paidAmount: 0,
+    licensePointsUsed: 0,
+    last_seq: 0,
+    updated_at: '2026-12-20T00:00:00.000Z',
+    ...overrides,
+    byStatus,
+  };
+  await adminRtdb.ref('live/summary').set(summary);
+  return summary;
 }
 
 function violationDoc(spec) {
@@ -424,11 +464,99 @@ test('snapshot: số lượt đọc không đổi khi có 1 hay 500 vi phạm', 
   assert.ok(snapLarge.counters.totalAmount > 0 && snapLarge.counters.licensePointsUsed > 0);
 });
 
-test('subscribe nghe events theo seq, resync sau mất kết nối không mất và không lặp sự kiện', { skip: SKIP_REASON }, async () => {
+test('snapshot người xem đọc live/summary trên RTDB: 0 lượt Firestore, đúng bộ đếm và last_seq', { skip: SKIP_REASON }, async () => {
   await clearFirestore();
   await clearRtdb();
-  await seedEvent(1, 'violation.notified', { id: 'V1' });
-  await seedEvent(2, 'payment.received', { id: 'P1' });
+  await seedLiveSummary({
+    byStatus: { needs_review: 1, confirmed: 1, notified: 2, paid: 1, cancelled: 1 },
+    totalAmount: 5_000_000,
+    dueAmount: 2_000_000,
+    paidAmount: 1_000_000,
+    licensePointsUsed: 4,
+    last_seq: 7,
+  });
+  const transport = makeTransport({ credentials: OFFICER, storage: makeStorage() });
+  const snap = await transport.snapshot();
+  assert.equal(snap.last_seq, 7);
+  assert.equal(snap.counters.pendingReview, 1);
+  assert.equal(snap.counters.due, 2);
+  assert.equal(snap.counters.completed, 2, 'paid và cancelled là trạng thái kết thúc terminal');
+  assert.equal(snap.counters.totalAmount, 5_000_000);
+  assert.equal(snap.counters.dueAmount, 2_000_000);
+  assert.equal(snap.counters.paidAmount, 1_000_000);
+  assert.equal(snap.counters.licensePointsUsed, 4);
+  assert.equal(snap.counters.licensePointsRemaining, 8);
+  assert.deepEqual(snap.counters.byStatus, {
+    needs_review: 1, confirmed: 1, notified: 2, paid: 1, cancelled: 1,
+  });
+  assert.equal(transport.getMetrics().firestoreReads, 0, 'không chạm count()/sum() Firestore khi có live/summary');
+  assert.ok(transport.getMetrics().rtdbReads >= 1, 'đọc live/summary từ RTDB');
+});
+
+test('list danh sách Firestore cho cán bộ/công dân có limit và phân trang ổn định', { skip: SKIP_REASON }, async () => {
+  await clearFirestore();
+  await clearRtdb();
+  for (let index = 1; index <= 5; index += 1) {
+    const base = violationDoc({
+      id: `V-LIST-${index}`,
+      status: index === 5 ? 'confirmed' : 'notified',
+      violation_code: index % 2 ? 'RED-LIGHT' : 'WRONG-TURN',
+      vehicle_class: 'car',
+    });
+    await adminDb.collection('violations').doc(base.id).set({
+      ...base,
+      plate: index === 5 ? '59-X9 999.99' : '51K-888.88',
+      occurred_at: new Date(Date.UTC(2026, 11, 20, 0, index, 0)).toISOString(),
+      created_at: new Date(Date.UTC(2026, 11, 20, 0, index, 0)).toISOString(),
+    });
+  }
+  const officer = makeTransport({ credentials: OFFICER, storage: makeStorage() });
+  const firstPage = await officer.list({
+    collection: 'violations',
+    where: [{ field: 'status', op: '==', value: 'notified' }],
+    orderBy: { field: 'occurred_at', direction: 'desc' },
+    limit: 2,
+  });
+  assert.equal(firstPage.items.length, 2);
+  assert.equal(firstPage.limit, 2);
+  assert.equal(firstPage.hasMore, true);
+  assert.ok(firstPage.nextCursor);
+  assert.deepEqual(firstPage.items.map(item => item.id), ['V-LIST-4', 'V-LIST-3']);
+  assert.ok(officer.getMetrics().firestoreReads > 0);
+  const secondPage = await officer.list({
+    collection: 'violations',
+    where: [{ field: 'status', op: '==', value: 'notified' }],
+    orderBy: { field: 'occurred_at', direction: 'desc' },
+    limit: 2,
+    cursor: firstPage.nextCursor,
+  });
+  assert.equal(secondPage.items.length, 2);
+  assert.equal(secondPage.hasMore, false);
+  assert.equal(secondPage.nextCursor, null);
+  assert.deepEqual(secondPage.items.map(item => item.id), ['V-LIST-2', 'V-LIST-1']);
+
+  // Công dân chỉ đọc được danh sách biển đã liên kết theo Security Rules; query có limit.
+  await adminDb.collection('profiles').doc('citizen1').set({
+    fullName: 'Nguyễn Văn A',
+    linkedPlates: ['51K-888.88'],
+    points: 8,
+  });
+  const citizen = makeTransport({ credentials: CITIZEN, storage: makeStorage() });
+  const own = await citizen.list({
+    collection: 'violations',
+    where: [{ field: 'plate', op: '==', value: '51K-888.88' }],
+    limit: 1,
+  });
+  assert.equal(own.items.length, 1);
+  assert.equal(own.hasMore, true);
+  assert.equal(own.items[0].plate, '51K-888.88');
+});
+
+test('subscribe nghe live/events RTDB theo seq, resync sau mở lại tab không mất/lặp, không đọc Firestore', { skip: SKIP_REASON }, async () => {
+  await clearFirestore();
+  await clearRtdb();
+  await seedLiveEvent(1, 'violation.notified');
+  await seedLiveEvent(2, 'payment.received');
   const storage = makeStorage();
   const storageKey = 'smtf:test:lastSeq';
   const first = makeTransport({ credentials: OFFICER, storage, storageKey });
@@ -438,59 +566,81 @@ test('subscribe nghe events theo seq, resync sau mất kết nối không mất 
   assert.deepEqual(received.map(item => item.seq), [1, 2]);
   assert.equal(received[0].event, 'violation.notified');
   assert.ok(!Number.isNaN(Date.parse(received[0].t)));
-  assert.deepEqual(received[0].data, { id: 'V1' });
+  assert.equal(received[0].data.id, 'V-1');
+  assert.equal(received[0].data.code, 'RED-LIGHT');
+  assert.equal(received[0].data.node, 'HX-01');
+  assert.equal(JSON.stringify(received[0]).includes('plate'), false, 'sự kiện công khai không có biển số');
   assert.equal(storage.getItem(storageKey), '2');
+  assert.equal(first.getMetrics().firestoreReads, 0, 'subscribe người xem không đọc Firestore events');
 
-  await seedEvent(3, 'violation.confirmed', { id: 'V1' });
-  await seedEvent(4, 'complaint.resolved', { id: 'C1' });
+  await seedLiveEvent(3, 'violation.confirmed');
+  await seedLiveEvent(4, 'complaint.resolved');
   await waitFor(() => received.length === 4, { label: 'nhận sự kiện mới' });
   assert.deepEqual(received.map(item => item.seq), [1, 2, 3, 4]);
   assert.equal(storage.getItem(storageKey), '4');
+  // Resync khi listener đang chạy: không lặp sự kiện đã nhận.
+  first.resync();
+  await wait(150);
+  assert.deepEqual(received.map(item => item.seq), [1, 2, 3, 4]);
   stop();
   stop();
 
-  // Mất kết nối/tab đóng: sự kiện 5, 6 vẫn được ghi, tab mới mở lại cùng sessionStorage phải resync từ seq 4.
+  // Tab mới mở lại cùng sessionStorage: resync từ seq 4, nhận 5, 6.
   first.dispose();
   await wait(80);
-  await seedEvent(5, 'violation.notified', { id: 'V5' });
-  await seedEvent(6, 'payment.received', { id: 'P6' });
+  await seedLiveEvent(5, 'violation.notified');
+  await seedLiveEvent(6, 'payment.received');
   const second = makeTransport({ credentials: OFFICER, storage, storageKey });
   const resumed = [];
   const stopSecond = second.subscribe(message => resumed.push(message), { sinceSeq: undefined });
   await waitFor(() => resumed.length === 2, { label: 'resync không mất sự kiện' });
-  await wait(300);
+  await wait(250);
   assert.deepEqual(resumed.map(item => item.seq), [5, 6]);
-
-  // Mất kết nối thật trên cùng tab: tắt mạng Firestore, ghi sự kiện, bật lại rồi resync từ seq đã lưu.
-  const live = makeTransport({ credentials: OFFICER, storage, storageKey });
-  await live.snapshot();
-  const liveEvents = [];
-  const stopLive = live.subscribe(message => liveEvents.push(message.seq), { sinceSeq: undefined });
-  await wait(150);
-  await disableNetwork(live.firestoreInstance());
-  await seedEvent(7, 'violation.cancelled', { id: 'V7' });
-  await wait(400);
-  assert.equal(liveEvents.length, 0, 'khi mất mạng chưa được nhận sự kiện mới');
-  await enableNetwork(live.firestoreInstance());
-  live.resync();
-  await waitFor(() => liveEvents.length >= 1, { label: 'resync sau khi có mạng lại' });
-  await wait(400);
-  assert.deepEqual(liveEvents, [7], 'không mất và không lặp sự kiện sau resync');
-  assert.equal(storage.getItem(storageKey), '7');
 
   // Bộ lọc topic: chỉ phát sự kiện khớp, con trỏ seq vẫn tiến theo toàn luồng.
   const topicSeen = [];
-  const stopTopic = live.subscribe(message => topicSeen.push(message.seq), { topic: 'violation' });
+  const stopTopic = second.subscribe(message => topicSeen.push(message.seq), { topic: 'violation' });
   await wait(100);
-  await seedEvent(8, 'payment.received', { id: 'P8' });
-  await seedEvent(9, 'violation.appealed', { id: 'V9' });
-  await waitFor(() => topicSeen.includes(9), { label: 'nhận sự kiện topic violation' });
+  await seedLiveEvent(7, 'payment.received');
+  await seedLiveEvent(8, 'violation.appealed');
+  await waitFor(() => topicSeen.includes(8), { label: 'nhận sự kiện topic violation' });
   await wait(200);
-  assert.deepEqual(topicSeen, [9]);
-  assert.equal(storage.getItem(storageKey), '9');
+  assert.deepEqual(topicSeen, [8]);
+  assert.equal(storage.getItem(storageKey), '8');
+  assert.equal(second.getMetrics().firestoreReads, 0);
   stopSecond();
-  stopLive();
   stopTopic();
+  second.dispose();
+});
+
+test('subscribe: khoảng hở seq vượt N=200 thì gọi snapshot() một lần từ vòng đệm', { skip: SKIP_REASON }, async () => {
+  await clearFirestore();
+  await clearRtdb();
+  // Vòng đệm chỉ còn 301..500 (200 mục cuối); summary.last_seq = 480 để phân biệt snapshot.
+  await adminRtdb.ref('live/events').remove();
+  const updates = {};
+  for (let seq = 301; seq <= 500; seq += 1) {
+    updates[String(seq)] = {
+      id: `V-${seq}`,
+      seq,
+      type: 'violation.notified',
+      code: 'RED-LIGHT',
+      node: 'HX-01',
+      at: new Date(Date.UTC(2026, 11, 20, 0, 0, seq)).toISOString(),
+    };
+  }
+  await adminRtdb.ref('live/events').update(updates);
+  await seedLiveSummary({ last_seq: 480, byStatus: { notified: 5 }, totalAmount: 1000, dueAmount: 1000 });
+  const transport = makeTransport({ credentials: OFFICER, storage: makeStorage() });
+  const seen = [];
+  const stop = transport.subscribe(message => seen.push(message.seq), { sinceSeq: 100 });
+  await waitFor(() => seen.length > 0, { label: 'nhận phần sau snapshot' });
+  await wait(200);
+  // snapshot() một lần đưa con trỏ tới 480, sau đó chỉ phát 481..500 thay vì 301..500.
+  assert.deepEqual(seen, Array.from({ length: 20 }, (_, index) => 481 + index));
+  assert.equal(transport.getMetrics().firestoreReads, 0, 'snapshot dùng live/summary RTDB');
+  stop();
+  transport.dispose();
 });
 
 test('hai tab tranh lease: đúng một bên thắng, bên kia nhận khi lease hết hạn/nhả; gia hạn 5 giây, hết hạn 15 giây', { skip: SKIP_REASON }, async () => {
@@ -732,23 +882,25 @@ test('phiên public dùng Anonymous Auth, ghi sessions/{uid} và giới hạn l�
   );
 });
 
-test('nguồn reset: bỏ seq cũ và đồng bộ lại bằng snapshot', { skip: SKIP_REASON }, async () => {
+test('nguồn reset: bỏ seq cũ và đồng bộ lại bằng snapshot từ live/summary', { skip: SKIP_REASON }, async () => {
   await clearFirestore();
   await clearRtdb();
-  await seedEvent(1, 'violation.notified', { id: 'A1' });
-  await seedEvent(2, 'violation.notified', { id: 'A2' });
-  await seedEvent(3, 'violation.notified', { id: 'A3' });
+  await seedLiveEvent(1, 'violation.notified');
+  await seedLiveEvent(2, 'violation.notified');
+  await seedLiveEvent(3, 'violation.notified');
+  await seedLiveSummary({ last_seq: 3 });
   const storage = makeStorage();
   const storageKey = 'smtf:test:reset';
   const transport = makeTransport({ credentials: OFFICER, storage, storageKey });
   const before = await transport.snapshot();
   assert.equal(before.last_seq, 3);
   assert.equal(storage.getItem(storageKey), '3');
+  assert.equal(transport.getMetrics().firestoreReads, 0);
 
-  // Nguồn reset: xoá events cũ, bắt đầu lại từ seq 1.
-  const oldDocs = await adminDb.collection('events').get();
-  for (const item of oldDocs.docs) await item.ref.delete();
-  await seedEvent(1, 'violation.notified', { id: 'B1' });
+  // Nguồn reset: xoá vòng đệm cũ, bắt đầu lại từ seq 1.
+  await adminRtdb.ref('live/events').remove();
+  await seedLiveEvent(1, 'violation.notified');
+  await seedLiveSummary({ last_seq: 1 });
   const afterReset = await transport.snapshot();
   assert.equal(afterReset.last_seq, 1);
   assert.equal(storage.getItem(storageKey), '1');
@@ -756,27 +908,27 @@ test('nguồn reset: bỏ seq cũ và đồng bộ lại bằng snapshot', { ski
   const seen = [];
   const stop = transport.subscribe(message => seen.push(message.seq), { sinceSeq: undefined });
   await wait(150);
-  await seedEvent(2, 'violation.appealed', { id: 'B2' });
+  await seedLiveEvent(2, 'violation.appealed');
   await waitFor(() => seen.includes(2), { label: 'nhận sự kiện sau reset' });
   assert.deepEqual(seen, [2]);
   stop();
+  transport.dispose();
 });
 
 test('subscribe mặc định bắt đầu từ seq cuối khi không có sinceSeq lẫn mốc lưu', { skip: SKIP_REASON }, async () => {
   await clearFirestore();
   await clearRtdb();
-  await seedEvent(1, 'violation.notified', { id: 'OLD-1' });
-  await seedEvent(2, 'violation.notified', { id: 'OLD-2' });
-  await seedEvent(3, 'violation.notified', { id: 'OLD-3' });
+  await seedLiveEvent(1, 'violation.notified');
+  await seedLiveEvent(2, 'violation.notified');
+  await seedLiveEvent(3, 'violation.notified');
   const storage = makeStorage();
   const transport = makeTransport({ credentials: OFFICER, storage, storageKey: 'smtf:test:default-start' });
   const seen = [];
   const stop = transport.subscribe(message => seen.push(message.seq));
   await wait(400);
-  assert.deepEqual(seen, [], 'không đọc lại lịch sử 1..3 khi chưa có sinceSeq/mốc lưu');
-  // Một truy vấn limit(1) giảm dần lấy seq cuối + một lượt đọc khởi tạo listener (không đọc lịch sử 1..3).
-  assert.equal(transport.getMetrics().firestoreReads, 2, 'chỉ một truy vấn limit(1) giảm dần để lấy seq cuối');
-  await seedEvent(4, 'violation.appealed', { id: 'NEW-4' });
+  assert.deepEqual(seen, [], 'không phát lại lịch sử 1..3 khi chưa có sinceSeq/mốc lưu');
+  assert.equal(transport.getMetrics().firestoreReads, 0, 'không đọc Firestore events để lấy seq cuối');
+  await seedLiveEvent(4, 'violation.appealed');
   await waitFor(() => seen.includes(4), { label: 'nhận sự kiện mới sau seq cuối' });
   assert.deepEqual(seen, [4]);
   stop();

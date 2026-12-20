@@ -1,9 +1,10 @@
 // Bản cài đặt TrafficTransport v2 trên Firebase JS SDK (modular): Auth, Firestore, RTDB (M1-TRANSPORT).
 // Hợp đồng: CONTRACT-PUBLIC-DEMO §1–§3; PLAN-2026-12 §4–§5.
-// - snapshot(): catalog từ shared/catalog + trạng thái sống từ RTDB, bộ đếm vi phạm bằng count()/sum()
-//   (một lượt đọc tổng hợp cho mỗi truy vấn, không tải cả danh sách).
-// - subscribe(): nghe events theo seq > last; lưu last seq vào bộ nhớ và sessionStorage (bọc try/catch);
-//   mất kết nối hoặc listener lỗi thì resync từ seq đã lưu, không lặp sự kiện.
+// - snapshot(): catalog từ shared/catalog + trạng thái sống từ RTDB; người xem đọc bộ đếm
+//   từ RTDB live/summary (1 lượt đọc), chỉ gọi count()/sum() Firestore khi thiếu summary.
+// - subscribe(): người xem công khai nghe RTDB live/events (vòng đệm N=200, không dữ liệu cá nhân);
+//   resync theo seq trong vòng đệm, hở quá N thì gọi snapshot() một lần; RTDB từ chối kết nối
+//   hoặc ?lite=1 thì tự chuyển sang poll GET /api/live mỗi 10 giây.
 // - acquireStation()/releaseStation(): transaction RTDB trên station/lease; gia hạn 5 giây, hết hạn 15 giây,
 //   nhả khi pagehide.
 // - sendCommand(): POST /api/commands rồi nghe commands/{id} tới applied/rejected; quá 10 giây hoặc quá
@@ -21,21 +22,22 @@ import {
   getDocs,
   getFirestore,
   limit,
-  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   sum as firestoreSum,
   terminate as terminateFirestore,
   where,
 } from 'firebase/firestore';
-import type { Firestore } from 'firebase/firestore';
+import type { Firestore, QueryConstraint } from 'firebase/firestore';
 import {
   connectDatabaseEmulator,
   get as rtdbGetOnce,
   getDatabase,
   goOffline,
+  onChildAdded,
   onValue,
   ref,
   runTransaction,
@@ -46,6 +48,16 @@ import { connectAuthEmulator, getAuth, signInAnonymously, signInWithEmailAndPass
 import type { Auth } from 'firebase/auth';
 import { CAMERAS, CLUSTERS, JUNCTIONS, VIOLATION_LIFECYCLE } from '../gen/catalog.ts';
 import type { ViolationCounters } from '../rules/counters.ts';
+import { LIVE_EVENTS_LIMIT, LIVE_POLL_MS } from './budget.ts';
+import {
+  LIVE_EVENTS_PATH,
+  LIVE_SUMMARY_PATH,
+  buildLiveEventSummary,
+  countersFromLiveSummary,
+  liveEventList,
+  normalizeLiveSummary,
+} from './live.ts';
+import type { LiveEventSummary, LiveSummary } from './live.ts';
 import {
   ApiError,
   COMMAND_EXPIRED_REASON,
@@ -73,6 +85,8 @@ import type {
   JunctionState,
   KpiState,
   LeaseRef,
+  ListPage,
+  ListQueryInput,
   PublicSession,
   PublicSessionWriteResult,
   RequestInput,
@@ -124,6 +138,13 @@ export interface FirebaseTransportConfig {
   leaseTtlMs?: number;
   commandTimeoutMs?: number;
   resyncDelayMs?: number;
+  /** Bỏ qua RTDB, poll GET /api/live mỗi livePollMs (cũng bật bằng ?lite=1 trên URL). */
+  lite?: boolean;
+  livePollMs?: number;
+  /** Chuỗi query URL dự phòng cho môi trường không có location (test). */
+  urlSearch?: string;
+  /** Thời gian chờ tối đa trước khi coi RTDB từ chối kết nối và chuyển sang poll GET /api/live. */
+  rtdbConnectTimeoutMs?: number;
   appName?: string;
   now?: () => number;
   fetch?: typeof fetch;
@@ -167,6 +188,7 @@ function readImportMetaEnv(): ImportMetaEnvLike {
 }
 
 let appCounter = 0;
+const activeConnectionsByMetrics = new WeakMap<TransportMetrics, number>();
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -243,8 +265,15 @@ interface EventSubscriber {
   cursor: number;
   closed: boolean;
   pendingStart: boolean;
-  unsubscribeQuery: (() => void) | null;
-  retryTimer: ReturnType<typeof setTimeout> | null;
+  skipInitialHistory: boolean;
+  mode: 'rtdb' | 'poll';
+  started: boolean;
+  resyncing: boolean;
+  unsubscribeRtdb: (() => void) | null;
+  pollTimer: ReturnType<typeof setInterval> | null;
+  pollInFlight: boolean;
+  pollNow: (() => void) | null;
+  holdsConnection: boolean;
 }
 
 function toEnvelope(data: Record<string, unknown>, seq: number): EventEnvelope {
@@ -297,6 +326,51 @@ function timeValue(value: unknown): number | null {
   return null;
 }
 
+function readLocationSearch(): string {
+  try {
+    const location = (globalThis as { location?: { search?: unknown } }).location;
+    return typeof location?.search === 'string' ? location.search : '';
+  } catch {
+    return '';
+  }
+}
+
+function searchHasLite(search: string): boolean {
+  try {
+    const params = new URLSearchParams(search || '');
+    const value = params.get('lite');
+    return value === '1' || value === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function utf8Bytes(value: unknown): number {
+  try {
+    const text = typeof value === 'string' ? value : JSON.stringify(value ?? null);
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).length;
+    return text.length;
+  } catch {
+    return 0;
+  }
+}
+
+function toLiveEnvelope(item: LiveEventSummary): EventEnvelope {
+  return {
+    event: item.type,
+    t: item.at,
+    seq: item.seq,
+    data: {
+      id: item.id,
+      seq: item.seq,
+      type: item.type,
+      code: item.code,
+      node: item.node,
+      at: item.at,
+    },
+  };
+}
+
 export function createFirebaseTransport(config: FirebaseTransportConfig = {}): FirebaseTransport {
   const env = readImportMetaEnv();
   const useEmulator = config.useEmulator
@@ -340,17 +414,29 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
   const storageKey = config.storageKey ?? `smtf:transport:lastSeq:${projectId}`;
   const eventTarget = config.eventTarget === undefined ? defaultEventTarget() : config.eventTarget;
   const metrics = config.metrics ?? createMetrics();
+  if (typeof metrics.rtdbBytesDownloaded !== 'number') metrics.rtdbBytesDownloaded = 0;
+  if (typeof metrics.rtdbConnectionsPeak !== 'number') metrics.rtdbConnectionsPeak = 0;
   const holderId = config.holderId ?? randomHolderId();
   const renewMs = config.leaseRenewMs ?? LEASE_RENEW_MS;
   const ttlMs = config.leaseTtlMs ?? LEASE_TTL_MS;
   const commandTimeoutMs = config.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
-  const resyncDelayMs = config.resyncDelayMs ?? 1000;
+  const resyncDelayMs = config.resyncDelayMs ?? 2000;
+  const rtdbConnectTimeoutMs = config.rtdbConnectTimeoutMs ?? resyncDelayMs;
+  const livePollMs = config.livePollMs ?? LIVE_POLL_MS;
+  const liteMode = config.lite === true || searchHasLite(config.urlSearch ?? readLocationSearch());
   const buildId = config.buildId ?? env.VITE_BUILD_ID ?? 'local';
 
   let lastSeq: number | null = null;
   let disposed = false;
   let signInPromise: Promise<void> | null = null;
   const subscribers = new Set<EventSubscriber>();
+
+  function trackConnection(open: boolean): void {
+    const current = activeConnectionsByMetrics.get(metrics) ?? 0;
+    const next = Math.max(0, current + (open ? 1 : -1));
+    activeConnectionsByMetrics.set(metrics, next);
+    metrics.rtdbConnectionsPeak = Math.max(metrics.rtdbConnectionsPeak, next);
+  }
 
   let currentLease: StationLease | null = null;
   let leaseTimer: ReturnType<typeof setInterval> | null = null;
@@ -491,7 +577,9 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     try {
       const snapshot = await rtdbGetOnce(ref(database, path));
       metrics.rtdbReads += 1;
-      return snapshot.val();
+      const value = snapshot.val();
+      metrics.rtdbBytesDownloaded += utf8Bytes(value);
+      return value;
     } catch (error) {
       throw mapError(error);
     }
@@ -509,11 +597,52 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
       metrics.firestoreReads += Math.max(1, snapshot.docs.length);
       if (snapshot.docs.length === 0) return null;
       const data = snapshot.docs[0].data() as Record<string, unknown>;
-      const seq = Number(data.seq ?? snapshot.docs[0].id);
+      const seq = Number(data.seq_max ?? data.seq ?? snapshot.docs[0].id);
       return Number.isFinite(seq) && seq >= 0 ? seq : 0;
     } catch (error) {
       throw mapError(error);
     }
+  }
+
+  interface LiveFeed {
+    summary: LiveSummary | null;
+    events: LiveEventSummary[];
+    last_seq: number;
+  }
+
+  async function fetchLiveFeed(signal?: AbortSignal): Promise<LiveFeed> {
+    const base = (config.apiBaseUrl ?? env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+    const url = `${base}/api/live`;
+    let response: Response;
+    try {
+      response = await fetchImpl(url, { method: 'GET', signal });
+    } catch (error) {
+      const aborted = abortError(signal);
+      if (aborted) throw aborted;
+      throw new ApiError(0, 'NETWORK_ERROR', 'Không gọi được /api/live.', {
+        cause: error instanceof Error ? error.message : String(error),
+      });
+    }
+    const text = await response.text().catch(() => '');
+    let payload: unknown = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
+    }
+    if (!response.ok) {
+      throw new ApiError(response.status, `HTTP_${response.status}`, `GET /api/live thất bại (HTTP ${response.status}).`);
+    }
+    const body = asRecord(payload);
+    const summary = normalizeLiveSummary(body.summary);
+    const events = liveEventList(body.events);
+    const rawLast = Number(body.last_seq);
+    const lastSeq = Number.isFinite(rawLast) && rawLast > 0
+      ? Math.floor(rawLast)
+      : Math.max(summary?.last_seq ?? 0, events.length ? events[events.length - 1].seq : 0);
+    return { summary, events, last_seq: lastSeq };
   }
 
   async function readCounters(): Promise<ViolationCounters | null> {
@@ -708,14 +837,49 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     return { status: 'missing', id: null, last_seen_at: null, lease: null };
   }
 
+  function applySnapshotSeq(maxSeq: number): void {
+    const previous = lastSeq ?? readStoredSeq(storage, storageKey);
+    const reset = previous !== null && previous > maxSeq;
+    persistSeq(maxSeq);
+    if (reset) {
+      // Nguồn reset: bỏ seq cũ, đồng bộ lại từ snapshot; listener đang chạy nghe tiếp từ mốc mới.
+      for (const sub of subscribers) {
+        if (sub.closed || sub.pendingStart) continue;
+        sub.cursor = maxSeq;
+        void restartSubscriber(sub);
+      }
+    }
+  }
+
+  async function snapshotLite(signal?: AbortSignal): Promise<Snapshot> {
+    const feed = await fetchLiveFeed(signal);
+    const aborted = abortError(signal);
+    if (aborted) throw aborted;
+    const maxSeq = feed.last_seq;
+    applySnapshotSeq(maxSeq);
+    return {
+      snapshot_version: TRANSPORT_SNAPSHOT_VERSION,
+      revision: maxSeq,
+      build_id: buildId,
+      last_seq: maxSeq,
+      station: buildStation({}, null),
+      simulation: buildSimulation({}),
+      junctions: buildJunctions({}),
+      kpi: buildKpi({}),
+      routes: [],
+      cameras: buildCameras({}),
+      counters: feed.summary ? countersFromLiveSummary(feed.summary) : null,
+    };
+  }
+
   async function snapshot(options: { signal?: AbortSignal } = {}): Promise<Snapshot> {
     const aborted = abortError(options.signal);
     if (aborted) throw aborted;
     try {
+      if (liteMode) return await snapshotLite(options.signal);
       await ensureSignedIn();
       const [
-        lastSeqFromEvents,
-        counters,
+        liveSummaryRaw,
         liveJunctions,
         liveKpi,
         liveCameras,
@@ -724,8 +888,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
         liveRoutes,
         leaseRaw,
       ] = await Promise.all([
-        readLastSeqFromEvents(),
-        readCounters(),
+        getRtdb(LIVE_SUMMARY_PATH),
         getRtdb('live/junctions'),
         getRtdb('live/kpi'),
         getRtdb('live/cameras'),
@@ -736,19 +899,23 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
       ]);
       const abortedAfter = abortError(options.signal);
       if (abortedAfter) throw abortedAfter;
-      const maxSeq = lastSeqFromEvents ?? 0;
-      const previous = lastSeq ?? readStoredSeq(storage, storageKey);
-      const reset = previous !== null && previous > maxSeq;
-      persistSeq(maxSeq);
-      if (reset) {
-        // Nguồn reset: bỏ seq cũ, đồng bộ lại từ snapshot; listener đang chạy nghe tiếp từ mốc mới.
-        for (const sub of subscribers) {
-          if (sub.closed || sub.pendingStart) continue;
-          sub.cursor = maxSeq;
-          detachQuery(sub);
-          attachSubscriber(sub);
-        }
+      const summary = normalizeLiveSummary(liveSummaryRaw);
+      let counters: ViolationCounters | null;
+      let maxSeq: number;
+      if (summary) {
+        // Người xem đọc live/summary trên RTDB (1 lượt đọc), không chạm count()/sum() Firestore.
+        counters = countersFromLiveSummary(summary);
+        maxSeq = summary.last_seq;
+      } else {
+        // live/summary thiếu (hoặc cán bộ cần số Firestore trực tiếp): dùng truy vấn tổng hợp.
+        const [lastSeqFromEvents, firestoreCounters] = await Promise.all([
+          readLastSeqFromEvents(),
+          readCounters(),
+        ]);
+        counters = firestoreCounters;
+        maxSeq = lastSeqFromEvents ?? 0;
       }
+      applySnapshotSeq(maxSeq);
       const kpi = buildKpi(liveKpi);
       const liveKpiRecord = asRecord(liveKpi);
       const revision = typeof liveKpiRecord.revision === 'number' ? liveKpiRecord.revision : maxSeq;
@@ -772,82 +939,246 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
 
   // ---------- Events ----------
 
-  function detachQuery(sub: EventSubscriber): void {
-    if (sub.unsubscribeQuery) {
+  function safeListener(sub: EventSubscriber, envelope: EventEnvelope): void {
+    try {
+      sub.listener(envelope);
+    } catch (error) {
+      setTimeout(() => {
+        throw error;
+      }, 0);
+    }
+  }
+
+  function deliverLiveItem(sub: EventSubscriber, item: LiveEventSummary): boolean {
+    if (sub.closed || disposed) return false;
+    if (item.seq <= sub.cursor) return false;
+    sub.cursor = item.seq;
+    if (lastSeq === null || item.seq > lastSeq) persistSeq(item.seq);
+    const envelope = toLiveEnvelope(item);
+    if (!topicMatches(envelope.event, sub.topic, envelope.data)) return true;
+    safeListener(sub, envelope);
+    return true;
+  }
+
+  function deliverLiveList(sub: EventSubscriber, items: LiveEventSummary[]): void {
+    for (const item of items) {
+      if (sub.closed || disposed) return;
+      deliverLiveItem(sub, item);
+    }
+  }
+
+  function detachLiveListener(sub: EventSubscriber): void {
+    if (sub.unsubscribeRtdb) {
       try {
-        sub.unsubscribeQuery();
+        sub.unsubscribeRtdb();
       } catch {
         // Bỏ qua.
       }
-      sub.unsubscribeQuery = null;
+      sub.unsubscribeRtdb = null;
     }
-    if (sub.retryTimer) {
-      clearTimeout(sub.retryTimer);
-      sub.retryTimer = null;
-    }
-  }
-
-  function scheduleRetry(sub: EventSubscriber): void {
-    if (sub.closed || disposed) return;
-    if (sub.retryTimer) clearTimeout(sub.retryTimer);
-    sub.retryTimer = setTimeout(() => {
-      sub.retryTimer = null;
-      if (sub.closed || disposed) return;
-      attachSubscriber(sub);
-    }, resyncDelayMs);
-    if (typeof (sub.retryTimer as { unref?: () => void }).unref === 'function') {
-      (sub.retryTimer as { unref: () => void }).unref();
+    if (sub.holdsConnection) {
+      sub.holdsConnection = false;
+      trackConnection(false);
     }
   }
 
-  function attachSubscriber(sub: EventSubscriber): void {
+  function stopPolling(sub: EventSubscriber): void {
+    if (sub.pollTimer) {
+      clearInterval(sub.pollTimer);
+      sub.pollTimer = null;
+    }
+    sub.pollNow = null;
+    sub.pollInFlight = false;
+  }
+
+  function startPolling(sub: EventSubscriber): void {
     if (sub.closed || disposed) return;
-    detachQuery(sub);
-    const q = query(collection(firestore, 'events'), where('seq', '>', sub.cursor), orderBy('seq'));
-    let first = true;
-    sub.unsubscribeQuery = onSnapshot(
-      q,
-      snapshot => {
+    detachLiveListener(sub);
+    if (sub.mode === 'poll' && sub.pollTimer) return;
+    sub.mode = 'poll';
+    const pollOnce = async (): Promise<void> => {
+      if (sub.closed || disposed || sub.pollInFlight) return;
+      sub.pollInFlight = true;
+      try {
+        const feed = await fetchLiveFeed();
         if (sub.closed || disposed) return;
-        const docs = snapshot.docs
-          .map(item => {
-            const data = item.data() as Record<string, unknown>;
-            const seq = typeof data.seq === 'number' ? data.seq : Number(data.seq ?? item.id);
-            return { data, seq };
-          })
-          .filter(item => Number.isInteger(item.seq) && item.seq > sub.cursor)
-          .sort((a, b) => a.seq - b.seq);
-        const fresh = docs.filter(item => item.seq > sub.cursor);
-        if (first) {
-          first = false;
-          metrics.firestoreReads += 1 + fresh.length;
-        } else if (fresh.length) {
-          metrics.firestoreReads += fresh.length;
-        }
-        for (const item of fresh) {
-          if (sub.closed || disposed) return;
-          if (item.seq <= sub.cursor) continue;
-          sub.cursor = item.seq;
-          if (lastSeq === null || item.seq > lastSeq) persistSeq(item.seq);
-          const envelope = toEnvelope(item.data, item.seq);
-          if (!topicMatches(envelope.event, sub.topic, envelope.data)) continue;
+        const summaryLast = feed.summary?.last_seq ?? 0;
+        const eventLast = feed.events.length ? feed.events[feed.events.length - 1].seq : 0;
+        const maxSeq = Math.max(feed.last_seq, summaryLast, eventLast);
+        if (sub.skipInitialHistory) {
+          sub.skipInitialHistory = false;
+          sub.pendingStart = false;
+          if (maxSeq > sub.cursor) {
+            sub.cursor = maxSeq;
+            if (lastSeq === null || maxSeq > lastSeq) persistSeq(maxSeq);
+          }
+        } else if (maxSeq > sub.cursor && maxSeq - sub.cursor > LIVE_EVENTS_LIMIT) {
+          // Khoảng hở vượt N: gọi snapshot() một lần rồi mới phát phần còn trong vòng đệm.
           try {
-            sub.listener(envelope);
-          } catch (error) {
-            setTimeout(() => {
-              throw error;
-            }, 0);
+            const snap = await snapshot();
+            if (!sub.closed && !disposed && typeof snap.last_seq === 'number' && snap.last_seq > sub.cursor) {
+              sub.cursor = snap.last_seq;
+              if (lastSeq === null || snap.last_seq > lastSeq) persistSeq(snap.last_seq);
+            }
+          } catch {
+            try {
+              const snap = await snapshotLite();
+              if (!sub.closed && !disposed && snap.last_seq > sub.cursor) {
+                sub.cursor = snap.last_seq;
+                if (lastSeq === null || snap.last_seq > lastSeq) persistSeq(snap.last_seq);
+              }
+            } catch {
+              // Không lấy được snapshot; vẫn phát các sự kiện còn trong vòng đệm.
+            }
           }
         }
-      },
-      error => {
         if (sub.closed || disposed) return;
-        // Lỗi quyền (chưa đăng nhập/không đủ quyền): dừng thay vì thử lại vô hạn.
-        if (isPermissionDenied(error)) return;
-        // Listener lỗi: huỷ và nghe lại từ seq đã lưu (dự phòng khi listener lỗi, không phải polling).
-        scheduleRetry(sub);
-      },
-    );
+        sub.pendingStart = false;
+        deliverLiveList(sub, feed.events);
+      } catch {
+        // Giữ nhịp poll, thử lại ở chu kỳ sau (endpoint dự phòng có Cache-Control CDN).
+      } finally {
+        sub.pollInFlight = false;
+      }
+    };
+    sub.pollNow = () => {
+      void pollOnce();
+    };
+    void pollOnce();
+    sub.pollTimer = setInterval(() => {
+      void pollOnce();
+    }, livePollMs);
+    if (typeof (sub.pollTimer as { unref?: () => void }).unref === 'function') {
+      (sub.pollTimer as { unref: () => void }).unref();
+    }
+  }
+
+  function attachLiveListener(sub: EventSubscriber): void {
+    if (sub.closed || disposed || sub.mode !== 'rtdb') return;
+    detachLiveListener(sub);
+    const eventsRef = ref(database, LIVE_EVENTS_PATH);
+    try {
+      if (!sub.holdsConnection) {
+        sub.holdsConnection = true;
+        trackConnection(true);
+      }
+      const unsubscribe = onChildAdded(
+        eventsRef,
+        snapshot => {
+          if (sub.closed || disposed) return;
+          const rawValue = snapshot.val();
+          const record = asRecord(rawValue);
+          const item = buildLiveEventSummary({
+            ...record,
+            seq: record?.seq ?? Number(snapshot.key),
+          });
+          if (!item) return;
+          metrics.rtdbReads += 1;
+          metrics.rtdbBytesDownloaded += utf8Bytes(rawValue);
+          deliverLiveItem(sub, item);
+        },
+        () => {
+          if (sub.closed || disposed) return;
+          // RTDB từ chối kết nối/lỗi quyền: chuyển sang poll GET /api/live mỗi 10 giây.
+          startPolling(sub);
+        },
+      );
+      sub.unsubscribeRtdb = () => {
+        try {
+          unsubscribe();
+        } catch {
+          // Bỏ qua.
+        }
+      };
+    } catch {
+      startPolling(sub);
+    }
+  }
+
+  function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('RTDB_TIMEOUT')), Math.max(50, ms));
+      if (typeof (timer as { unref?: () => void }).unref === 'function') {
+        (timer as { unref: () => void }).unref();
+      }
+      promise.then(
+        value => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        error => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  async function resyncLiveSubscriber(sub: EventSubscriber): Promise<void> {
+    if (sub.closed || disposed) return;
+    if (sub.mode === 'poll') {
+      sub.pollNow?.();
+      return;
+    }
+    if (sub.resyncing) return;
+    sub.resyncing = true;
+    try {
+      let items: LiveEventSummary[];
+      let summaryLast = 0;
+      try {
+        const [rawEvents, rawSummary] = await withTimeout(
+          Promise.all([getRtdb(LIVE_EVENTS_PATH), getRtdb(LIVE_SUMMARY_PATH)]),
+          rtdbConnectTimeoutMs,
+        );
+        if (sub.closed || disposed) return;
+        items = liveEventList(rawEvents);
+        summaryLast = normalizeLiveSummary(rawSummary)?.last_seq ?? 0;
+      } catch {
+        if (sub.closed || disposed) return;
+        sub.resyncing = false;
+        startPolling(sub);
+        return;
+      }
+      const ringMax = items.length ? items[items.length - 1].seq : 0;
+      const maxSeq = Math.max(ringMax, summaryLast);
+      if (sub.skipInitialHistory) {
+        sub.skipInitialHistory = false;
+        if (maxSeq > sub.cursor) {
+          sub.cursor = maxSeq;
+          if (lastSeq === null || maxSeq > lastSeq) persistSeq(maxSeq);
+        }
+      } else if (maxSeq > sub.cursor && maxSeq - sub.cursor > LIVE_EVENTS_LIMIT) {
+        // Khoảng hở vượt N (vòng đệm đã cắt mục cũ): gọi snapshot() một lần.
+        try {
+          const snap = await snapshot();
+          if (!sub.closed && !disposed && typeof snap.last_seq === 'number' && snap.last_seq > sub.cursor) {
+            sub.cursor = snap.last_seq;
+            if (lastSeq === null || snap.last_seq > lastSeq) persistSeq(snap.last_seq);
+          }
+        } catch {
+          // Snapshot lỗi: vẫn phát phần sự kiện còn trong vòng đệm.
+        }
+      }
+      if (sub.closed || disposed) return;
+      sub.pendingStart = false;
+      deliverLiveList(sub, items);
+      sub.resyncing = false;
+      if (!sub.closed && !disposed && sub.mode === 'rtdb') attachLiveListener(sub);
+    } catch {
+      sub.resyncing = false;
+      if (!sub.closed && !disposed) startPolling(sub);
+    }
+  }
+
+  async function restartSubscriber(sub: EventSubscriber): Promise<void> {
+    if (sub.closed || disposed) return;
+    if (sub.mode === 'poll') {
+      sub.pollNow?.();
+      return;
+    }
+    detachLiveListener(sub);
+    sub.resyncing = false;
+    await resyncLiveSubscriber(sub);
   }
 
   function subscribe(listener: (message: EventEnvelope) => void, options: SubscribeOptions = {}): () => void {
@@ -860,53 +1191,48 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
       cursor: Number.isFinite(initial) && initial >= 0 ? initial : 0,
       closed: false,
       pendingStart: !hasStart,
-      unsubscribeQuery: null,
-      retryTimer: null,
+      skipInitialHistory: !hasStart,
+      mode: 'rtdb',
+      started: false,
+      resyncing: false,
+      unsubscribeRtdb: null,
+      pollTimer: null,
+      pollInFlight: false,
+      pollNow: null,
+      holdsConnection: false,
     };
     subscribers.add(sub);
     const begin = async (): Promise<void> => {
-      if (!hasStart) {
-        // Không có sinceSeq lẫn mốc lưu: bắt đầu từ seq cuối (một truy vấn limit(1) giảm dần),
-        // không đọc toàn bộ lịch sử sự kiện.
-        try {
-          await ensureSignedIn();
-          const maxSeq = await readLastSeqFromEvents();
-          if (sub.closed) return;
-          if (maxSeq !== null) {
-            sub.cursor = maxSeq;
-            if (lastSeq === null || maxSeq > lastSeq) persistSeq(maxSeq);
-          }
-        } catch {
-          // Không đọc được mốc thì nghe từ 0; quyền sẽ do listener báo.
-        }
+      if (liteMode) {
+        startPolling(sub);
+        return;
       }
-      if (sub.closed) return;
+      if (sub.closed || disposed) return;
       if (!auth.currentUser && config.credentials) {
         try {
           await ensureSignedIn();
         } catch {
-          // Listener sẽ báo lỗi quyền nếu không đăng nhập được.
+          // live/events công khai; lỗi đăng nhập để listener/rules báo.
         }
       }
-      if (sub.closed) return;
-      sub.pendingStart = false;
-      attachSubscriber(sub);
+      if (sub.closed || disposed) return;
+      sub.started = true;
+      await resyncLiveSubscriber(sub);
     };
     void begin();
     return () => {
       if (sub.closed) return;
       sub.closed = true;
-      detachQuery(sub);
+      detachLiveListener(sub);
+      stopPolling(sub);
       subscribers.delete(sub);
     };
   }
 
   function resync(): void {
     for (const sub of subscribers) {
-      if (sub.closed || sub.pendingStart) continue;
-      sub.cursor = lastSeq ?? readStoredSeq(storage, storageKey) ?? sub.cursor;
-      detachQuery(sub);
-      attachSubscriber(sub);
+      if (sub.closed) continue;
+      void restartSubscriber(sub);
     }
   }
 
@@ -1308,12 +1634,67 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     }
   }
 
+  // ---------- Danh sách Firestore cho cán bộ/công dân đã đăng nhập ----------
+
+  async function list<T = Record<string, unknown>>(input: ListQueryInput): Promise<ListPage<T>> {
+    try {
+      await ensureSignedIn();
+      const requested = Number(input.limit);
+      const pageLimit = Number.isFinite(requested) && requested > 0
+        ? Math.min(100, Math.floor(requested))
+        : 20;
+      const defaultField = input.collection === 'events'
+        ? 'seq'
+        : input.collection === 'violations' ? 'occurred_at' : 'created_at';
+      const order = input.orderBy ?? { field: defaultField, direction: input.collection === 'events' ? 'asc' : 'desc' };
+      const direction = order.direction === 'asc' ? 'asc' : 'desc';
+      const constraints: QueryConstraint[] = [];
+      for (const filter of input.where ?? []) {
+        constraints.push(where(filter.field, filter.op, filter.value));
+      }
+      constraints.push(orderBy(order.field, direction));
+      let cursorValue: unknown;
+      let hasCursor = false;
+      if (input.cursor) {
+        try {
+          const parsed = JSON.parse(input.cursor) as { field?: unknown; value?: unknown };
+          if (parsed && parsed.field === order.field) {
+            cursorValue = parsed.value;
+            hasCursor = true;
+          }
+        } catch {
+          // Con trỏ hỏng: bỏ qua, bắt đầu lại từ trang đầu.
+        }
+      }
+      if (hasCursor) constraints.push(startAfter(cursorValue));
+      constraints.push(limit(pageLimit + 1));
+      const snapshot = await getDocs(query(collection(firestore, input.collection), ...constraints));
+      metrics.firestoreReads += Math.max(1, snapshot.docs.length);
+      const hasMore = snapshot.docs.length > pageLimit;
+      const pageDocs = snapshot.docs.slice(0, pageLimit);
+      const items = pageDocs.map(item => ({ id: item.id, ...item.data() })) as unknown as T[];
+      let nextCursor: string | null = null;
+      if (hasMore && pageDocs.length) {
+        const lastDoc = pageDocs[pageDocs.length - 1];
+        const lastData = lastDoc.data() as Record<string, unknown>;
+        const value = lastData[order.field];
+        if (value !== undefined && value !== null) {
+          nextCursor = JSON.stringify({ field: order.field, value });
+        }
+      }
+      return { items, limit: pageLimit, nextCursor, hasMore };
+    } catch (error) {
+      throw mapError(error);
+    }
+  }
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
     for (const sub of subscribers) {
       sub.closed = true;
-      detachQuery(sub);
+      detachLiveListener(sub);
+      stopPolling(sub);
     }
     subscribers.clear();
     stopRenewal();
@@ -1354,6 +1735,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     acquireStation,
     releaseStation,
     sendCommand,
+    list,
     ensureSignedIn,
     signInAnonymous,
     signInAnonymously: signInAnonymous,
