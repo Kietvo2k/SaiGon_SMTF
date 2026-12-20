@@ -1,0 +1,131 @@
+{
+  "task": "M3-OFFICER",
+  "date": "2026-12-20",
+  "previewUrl": "http://127.0.0.1:8874/officer",
+  "screenshots": [
+    "qa-desktop-auth.png",
+    "qa-desktop-officer.png",
+    "qa-desktop-stats.png",
+    "qa-desktop-controls.png",
+    "qa-desktop-pending.png",
+    "qa-desktop-admin.png",
+    "qa-mobile-officer.png",
+    "qa-mobile-policy.png",
+    "qa-mobile-admin.png"
+  ],
+  "checks": {
+    "desktopAuth": {
+      "title": true,
+      "hasLoginAndRegister": true,
+      "hasSampleButton": true,
+      "hasSosTel": true,
+      "headerCount": 1,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "overflowX": false
+    },
+    "desktopOfficer": {
+      "title": true,
+      "role": true,
+      "tabs": [
+        "Vi phạm",
+        "Khiếu nại",
+        "Thống kê",
+        "Điều khiển",
+        "Nhật ký"
+      ],
+      "queueRows": 3,
+      "reviewActions": [
+        "confirm",
+        "dismiss"
+      ],
+      "hasSosTel": true,
+      "headerCount": 1,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "overflowX": false
+    },
+    "transition": {
+      "totalBefore": "Có 3 vi phạm.",
+      "totalAfter": "Có 2 vi phạm.",
+      "flash": true
+    },
+    "complaints": {
+      "rows": 1,
+      "hasNoteRequired": true
+    },
+    "stats": {
+      "total": "Tổng số vi phạm: 9",
+      "hasRechartsSvg": true,
+      "title": true
+    },
+    "controls": {
+      "vmsBoards": 4,
+      "hasSignalTable": true,
+      "hasScenario": true
+    },
+    "audit": {
+      "rows": 4,
+      "title": true
+    },
+    "i18n": {
+      "englishTitle": true,
+      "englishTabs": true
+    },
+    "registration": {
+      "pendingTitle": true,
+      "pendingBadge": true,
+      "name": true,
+      "noOfficerTabs": true
+    },
+    "admin": {
+      "title": true,
+      "rowsBefore": 2,
+      "approvedFlash": true,
+      "rowGoneFromPending": true
+    },
+    "roleAfterApprove": {
+      "signedIn": true,
+      "roleOfficer": true,
+      "hasTabs": true,
+      "noAuditTab": true
+    },
+    "policyDesktop": {
+      "title": true,
+      "hasSample": true,
+      "hasNoExternal": true,
+      "hasRights": true,
+      "headerCount": 1,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "overflowX": false
+    },
+    "mobileOfficer": {
+      "title": true,
+      "headerCount": 1,
+      "width": 375,
+      "scrollWidth": 375,
+      "overflowX": false
+    },
+    "mobilePolicy": {
+      "title": true,
+      "headerCount": 1,
+      "width": 375,
+      "scrollWidth": 375,
+      "overflowX": false
+    },
+    "mobileAdmin": {
+      "title": true,
+      "headerCount": 1,
+      "width": 375,
+      "scrollWidth": 375,
+      "overflowX": false
+    }
+  },
+  "consoleErrors": [],
+  "exceptions": [],
+  "logErrors": [],
+  "externalRequests": [],
+  "localApiRequests": [],
+  "requestsCount": 22
+}
