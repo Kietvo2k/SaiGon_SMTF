@@ -1,6 +1,7 @@
-// POST /api/station/events — trạm giữ lease gửi lô bản ghi (≤ 20) (M1-HARDEN).
+// POST /api/station/events — trạm giữ lease gửi lô bản ghi (≤ 20) (M1-HARDEN, M1-QUOTA).
 // Cùng bộ đếm counters/events trong một transaction nên chỉ Function cấp seq cho events;
-// vi phạm được ghi needs_review kèm fine_vnd/points chuẩn hoá bằng shared/rules.
+// vi phạm ghi needs_review kèm seq, fine_vnd/points chuẩn hoá; events ghi một tài liệu mỗi lô;
+// Function đẩy tóm tắt công khai vào RTDB live/events và tăng live/summary.
 import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, readJson, requireString, stripUndefined } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
@@ -10,8 +11,17 @@ import { runTransactionWithRetry } from '../lib/transactions.ts';
 import {
   prepareEventCounter,
   readNextEventSeq,
-  writeEventInTransaction,
+  writeEventsInTransaction,
+  liveSummariesOf,
 } from '../lib/events.ts';
+import type { EventEntry } from '../lib/events.ts';
+import {
+  applyLiveSummaryDelta,
+  ensureLiveSummary,
+  publishLiveEvents,
+} from '../lib/live.ts';
+import { liveSummaryDelta, mergeLiveSummaryDeltas } from '../../shared/transport/live.ts';
+import type { LiveSummaryDelta } from '../../shared/transport/live.ts';
 
 export const STATION_EVENTS_MAX_BATCH = 20;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,120}$/;
@@ -121,6 +131,8 @@ export async function postStationEvents(request: Request): Promise<Response> {
   const now = new Date(nowMs).toISOString();
   const items = rawList.map((raw, index) => parseItem(raw, now, index));
   const prepared = await prepareEventCounter(db);
+  // Số nền live/summary phải phản ánh trạng thái trước lô này rồi mới áp phép tăng.
+  await ensureLiveSummary(db, rtdb, now);
 
   const outcome = await runTransactionWithRetry(db, async tx => {
     const refs = items.map(item => db.collection('violations').doc(String(item.violation.id)));
@@ -134,35 +146,62 @@ export async function postStationEvents(request: Request): Promise<Response> {
       .map((item, index) => ({ item, ref: refs[index], index }))
       .filter(entry => !existing[entry.index]);
     const skipped = items.filter((_, index) => existing[index]).map(item => String(item.violation.id));
-    if (!pending.length) return { created: [] as Array<{ id: string; seq: number }>, skipped };
+    if (!pending.length) {
+      return {
+        created: [] as Array<{ id: string; seq: number }>,
+        skipped,
+        entries: [] as EventEntry[],
+        delta: null as LiveSummaryDelta | null,
+      };
+    }
     const baseSeq = await readNextEventSeq(tx, prepared);
     const created: Array<{ id: string; seq: number }> = [];
+    const entries: EventEntry[] = [];
+    const deltas: LiveSummaryDelta[] = [];
     for (let i = 0; i < pending.length; i += 1) {
       const { item, ref } = pending[i];
       const seq = baseSeq + i;
       const id = String(item.violation.id);
-      tx.set(ref, item.violation);
+      const violation: Record<string, unknown> = stripUndefined({ ...item.violation, seq });
+      tx.set(ref, violation);
       addFirestoreWrites(1);
-      writeEventInTransaction(tx, prepared, seq, {
-        type: item.type,
-        at: item.at,
-        actor: actor.uid,
-        role: 'station',
-        target_type: 'violation',
-        target_id: id,
-        payload: item.payload,
-      }, now, { writeCounter: i === pending.length - 1 });
+      entries.push({
+        seq,
+        event: {
+          type: item.type,
+          at: item.at,
+          actor: actor.uid,
+          role: 'station',
+          target_type: 'violation',
+          target_id: id,
+          payload: item.payload,
+          live: {
+            id,
+            code: typeof violation.violation_code === 'string' ? violation.violation_code : null,
+            node: typeof violation.node_id === 'string' ? violation.node_id : null,
+          },
+        },
+      });
+      deltas.push(liveSummaryDelta(null, violation));
       created.push({ id, seq });
     }
-    return { created, skipped };
+    // Một tài liệu events cho cả lô (≤ 20 mục) và bộ đếm ghi một lần.
+    writeEventsInTransaction(tx, prepared, entries, now);
+    return { created, skipped, entries, delta: mergeLiveSummaryDeltas(deltas) };
   });
+
+  const lastSeq = outcome.created.length ? outcome.created[outcome.created.length - 1].seq : null;
+  if (outcome.created.length && outcome.entries.length) {
+    await publishLiveEvents(rtdb, liveSummariesOf(outcome.entries));
+    await applyLiveSummaryDelta(rtdb, outcome.delta, lastSeq, now);
+  }
 
   return json(200, {
     ok: true,
     created: outcome.created.length,
     skipped: outcome.skipped,
     first_seq: outcome.created.length ? outcome.created[0].seq : null,
-    last_seq: outcome.created.length ? outcome.created[outcome.created.length - 1].seq : null,
+    last_seq: lastSeq,
     items: outcome.created,
   });
 }

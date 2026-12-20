@@ -5,7 +5,36 @@
 
     "live": {
       ".read": "auth != null",
-      ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+      "events": {
+        ".read": true,
+        ".write": false
+      },
+      "summary": {
+        ".read": true,
+        ".write": false
+      },
+      "segments": {
+        ".read": true,
+        ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+      },
+      "junctions": {
+        ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+      },
+      "kpi": {
+        ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+      },
+      "cameras": {
+        ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+      },
+      "station": {
+        ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+      },
+      "simulation": {
+        ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+      },
+      "routes": {
+        ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now"
+      }
     },
 
     "commands": {

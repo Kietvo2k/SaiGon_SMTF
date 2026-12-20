@@ -21,6 +21,7 @@
     "shared/test/transport-live.test.mjs",
     "server/test/",
     "docs/agent/PLAN-2026-12.md",
+    "firebase.quota-test.json",
     "tasks/M1-QUOTA/"
   ],
   "requiredReads": [

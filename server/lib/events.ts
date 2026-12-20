@@ -1,9 +1,10 @@
-// Ghi nhật ký `events/{seq}` với bộ đếm transaction (PLAN-2026-12 §4.2, §5; M1-FUNCTIONS, M1-HARDEN).
-// Mọi thay đổi có ý nghĩa ghi một bản events, seq tăng liên tục kể cả khi ghi đồng thời.
+// Ghi nhật ký `events/{batch}` theo lô (một tài liệu chứa mảng ≤ 20 sự kiện, khoá bắt đầu bằng seq đầu)
+// với bộ đếm counters/events một lần cho cả lô và seq ghi vào chính tài liệu vi phạm (M1-QUOTA).
 import type { Firestore, DocumentReference, Transaction } from 'firebase-admin/firestore';
 import { stripUndefined } from './http.ts';
 import { addFirestoreReads, addFirestoreWrites } from './metrics.ts';
 import { runTransactionWithRetry } from './transactions.ts';
+import type { LiveEventSummary } from '../../shared/transport/live.ts';
 
 export interface EventInput {
   type: string;
@@ -13,6 +14,8 @@ export interface EventInput {
   target_type?: string;
   target_id?: string;
   payload?: unknown;
+  /** Tóm tắt công khai cho live/events: chỉ id, mã, nút; không biển số/hồ sơ. */
+  live?: { id?: string; code?: string | null; node?: string | null };
 }
 
 export interface PreparedEventCounter {
@@ -20,6 +23,13 @@ export interface PreparedEventCounter {
   counterRef: DocumentReference;
   fallback: number;
 }
+
+export interface EventEntry {
+  seq: number;
+  event: EventInput;
+}
+
+export const EVENTS_BATCH_MAX = 20;
 
 // Đọc trước bộ đếm; nếu chưa có thì lấy seq lớn nhất hiện có làm mốc (seed có sẵn 1..8).
 export async function prepareEventCounter(db: Firestore): Promise<PreparedEventCounter> {
@@ -31,7 +41,8 @@ export async function prepareEventCounter(db: Firestore): Promise<PreparedEventC
     const latest = await db.collection('events').orderBy('seq', 'desc').limit(1).get();
     addFirestoreReads(Math.max(1, latest.docs.length));
     if (!latest.empty) {
-      const value = Number(latest.docs[0].get('seq'));
+      const doc = latest.docs[0];
+      const value = Number(doc.get('seq_max') ?? doc.get('seq') ?? doc.id);
       fallback = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
     }
   }
@@ -50,15 +61,8 @@ export function eventDocId(seq: number): string {
   return String(seq).padStart(4, '0');
 }
 
-export function writeEventInTransaction(
-  tx: Transaction,
-  prepared: PreparedEventCounter,
-  seq: number,
-  event: EventInput,
-  now: string,
-  options: { writeCounter?: boolean } = {},
-): void {
-  const record = stripUndefined({
+function eventRecord(seq: number, event: EventInput): Record<string, unknown> {
+  return stripUndefined({
     seq,
     type: event.type,
     at: event.at,
@@ -68,12 +72,44 @@ export function writeEventInTransaction(
     ...(event.target_id !== undefined ? { target_id: event.target_id } : {}),
     ...(event.payload !== undefined ? { payload: event.payload } : {}),
   });
+}
+
+// Ghi cả lô vào một tài liệu events duy nhất; bộ đếm chỉ ghi một lần cho lô.
+export function writeEventsInTransaction(
+  tx: Transaction,
+  prepared: PreparedEventCounter,
+  entries: EventEntry[],
+  now: string,
+  options: { writeCounter?: boolean } = {},
+): void {
+  if (!entries.length) return;
+  const sorted = [...entries].sort((a, b) => a.seq - b.seq).slice(0, EVENTS_BATCH_MAX);
+  const firstSeq = sorted[0].seq;
+  const lastSeq = sorted[sorted.length - 1].seq;
   if (options.writeCounter !== false) {
-    tx.set(prepared.counterRef, { value: seq, updated_at: now }, { merge: true });
+    tx.set(prepared.counterRef, { value: lastSeq, updated_at: now }, { merge: true });
     addFirestoreWrites(1);
   }
-  tx.create(prepared.db.collection('events').doc(eventDocId(seq)), record);
+  const batch = stripUndefined({
+    seq: firstSeq,
+    seq_max: lastSeq,
+    count: sorted.length,
+    events: sorted.map(entry => eventRecord(entry.seq, entry.event)),
+    created_at: now,
+  });
+  tx.create(prepared.db.collection('events').doc(eventDocId(firstSeq)), batch);
   addFirestoreWrites(1);
+}
+
+export function writeEventInTransaction(
+  tx: Transaction,
+  prepared: PreparedEventCounter,
+  seq: number,
+  event: EventInput,
+  now: string,
+  options: { writeCounter?: boolean } = {},
+): void {
+  writeEventsInTransaction(tx, prepared, [{ seq, event }], now, options);
 }
 
 // Ghi một sự kiện độc lập (dùng cho lệnh RTDB). Trả về seq đã cấp.
@@ -84,4 +120,28 @@ export async function appendEvent(db: Firestore, event: EventInput, now: string)
     writeEventInTransaction(tx, prepared, seq, event, now);
     return seq;
   });
+}
+
+// Tóm tắt công khai cho live/events: chỉ giữ id, seq, loại, mã, nút, thời điểm.
+export function liveSummaryOf(entry: EventEntry): LiveEventSummary {
+  const event = entry.event;
+  const payload = event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
+    ? event.payload as Record<string, unknown>
+    : {};
+  const code = event.live?.code
+    ?? (typeof payload.violation_code === 'string' ? payload.violation_code : null);
+  const node = event.live?.node
+    ?? (typeof payload.node_id === 'string' ? payload.node_id : null);
+  return {
+    id: event.live?.id ?? event.target_id ?? '',
+    seq: entry.seq,
+    type: event.type,
+    code: code ?? null,
+    node: node ?? null,
+    at: event.at,
+  };
+}
+
+export function liveSummariesOf(entries: EventEntry[]): LiveEventSummary[] {
+  return entries.map(liveSummaryOf);
 }

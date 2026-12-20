@@ -9,7 +9,20 @@ import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, readJson, requireString, stripUndefined } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
 import { addFirestoreReads, addFirestoreWrites } from '../lib/metrics.ts';
-import { prepareEventCounter, readNextEventSeq, writeEventInTransaction } from '../lib/events.ts';
+import {
+  prepareEventCounter,
+  readNextEventSeq,
+  writeEventInTransaction,
+  liveSummariesOf,
+} from '../lib/events.ts';
+import type { EventEntry, EventInput } from '../lib/events.ts';
+import {
+  applyLiveSummaryDelta,
+  ensureLiveSummary,
+  publishLiveEvents,
+} from '../lib/live.ts';
+import { liveSummaryDelta } from '../../shared/transport/live.ts';
+import type { LiveSummaryDelta } from '../../shared/transport/live.ts';
 
 function mapTransitionError(error: TransitionError): HttpError {
   if (error.code === 'ROLE_FORBIDDEN') {
@@ -39,9 +52,10 @@ export async function transitionViolation(request: Request, id: string): Promise
     });
   }
 
-  const { db } = getFirebase();
+  const { db, rtdb } = getFirebase();
   const prepared = await prepareEventCounter(db);
   const now = new Date().toISOString();
+  await ensureLiveSummary(db, rtdb, now);
 
   const result = await db.runTransaction(async tx => {
     const violationRef = db.collection('violations').doc(id);
@@ -92,6 +106,7 @@ export async function transitionViolation(request: Request, id: string): Promise
       points: amounts.points,
       updated_at: now,
       review,
+      seq,
     });
     addFirestoreWrites(1);
 
@@ -110,7 +125,7 @@ export async function transitionViolation(request: Request, id: string): Promise
       addFirestoreWrites(1);
     }
 
-    writeEventInTransaction(tx, prepared, seq, {
+    const event: EventInput = {
       type: `violation.${to}`,
       at: now,
       actor: actor.uid,
@@ -124,7 +139,21 @@ export async function transitionViolation(request: Request, id: string): Promise
         ...(note ? { note } : {}),
         ...(complaintId ? { complaint_id: complaintId } : {}),
       }),
-    }, now);
+      live: {
+        id,
+        code: typeof violation.violation_code === 'string' ? violation.violation_code : null,
+        node: typeof violation.node_id === 'string' ? violation.node_id : null,
+      },
+    };
+    writeEventInTransaction(tx, prepared, seq, event, now);
+    const nextRecord = {
+      status: next.status,
+      points_deducted: next.points_deducted ?? 0,
+      fine_vnd: amounts.fine_vnd,
+      points: amounts.points,
+    };
+    const delta: LiveSummaryDelta = liveSummaryDelta(violation, nextRecord);
+    const entry: EventEntry = { seq, event };
     return {
       id,
       from: violation.status,
@@ -134,8 +163,16 @@ export async function transitionViolation(request: Request, id: string): Promise
       review,
       seq,
       ...(complaintId ? { complaint_id: complaintId } : {}),
+      __live: { entry, delta },
     };
   });
+
+  const live = (result as { __live?: { entry: EventEntry; delta: LiveSummaryDelta } }).__live;
+  delete (result as { __live?: unknown }).__live;
+  if (live) {
+    await publishLiveEvents(rtdb, liveSummariesOf([live.entry]));
+    await applyLiveSummaryDelta(rtdb, live.delta, live.entry.seq, now);
+  }
 
   return json(200, result);
 }

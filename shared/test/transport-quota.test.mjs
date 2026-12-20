@@ -1,8 +1,9 @@
-// Test ngân sách quota QUOTA-01 trên emulator (M1-TRANSPORT, M1-HARDEN; PLAN-2026-12 §3).
+// Test ngân sách quota QUOTA-01 trên emulator (M1-TRANSPORT, M1-HARDEN, M1-QUOTA; PLAN-2026-12 §3).
 // Kịch bản 30 phút nén: trạm sinh 200 vi phạm theo lô (10 lô × 20) qua route Function
-// POST /api/station/events, 20 người xem snapshot + subscribe, 20 phiên public ghi sessions/{uid},
-// và một lượt cron dọn phiên. Đo trực tiếp lượt đọc/ghi trong kịch bản 30 phút (không suy diễn ×48)
-// rồi so với ngân sách ngày của PLAN §3: đọc ≤ 30.000, ghi ≤ 8.000, Function ≤ 3.000 lượt.
+// POST /api/station/events, 20 người xem snapshot + subscribe qua live/events RTDB, 50 lượt
+// vào ra của người xem, 20 phiên public ghi sessions/{uid}, và một lượt cron dọn phiên.
+// Đo trực tiếp trong 30 phút rồi quy đổi ra ngày demo 8 giờ (×16) và so với ngân sách trong
+// shared/transport/budget.ts. Test đỏ nếu quy đổi vượt ngân sách.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeApp as initAdminApp, deleteApp as deleteAdminApp, getApps } from 'firebase-admin/app';
@@ -10,6 +11,15 @@ import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { getDatabase as getAdminDatabase } from 'firebase-admin/database';
 import { createFirebaseTransport, createMetrics, openPublicSession } from '../transport/index.ts';
+import {
+  DEMO_DAY_HOURS,
+  DEMO_DAY_WINDOWS,
+  DEMO_VIEW_SESSIONS,
+  DEMO_VIEWERS,
+  QUOTA_BUDGET,
+  QUOTA_MEASUREMENT_MINUTES,
+  dailyFrom30Min,
+} from '../transport/budget.ts';
 import { penaltyFor } from '../rules/penalty.ts';
 import { VIOLATION_LIFECYCLE } from '../gen/catalog.ts';
 import handler from '../../api/index.ts';
@@ -32,14 +42,10 @@ const PASSWORD = 'SaiGon@2026';
 const OFFICER = { email: 'officer1@smtf.demo', password: PASSWORD };
 const STATION = { email: 'station-3d@smtf.demo', password: PASSWORD };
 
-// Ngân sách PLAN §3 (mỗi ngày).
-const BUDGET_FIRESTORE_READS_PER_DAY = 30_000;
-const BUDGET_FIRESTORE_WRITES_PER_DAY = 8_000;
-const BUDGET_FUNCTION_CALLS_PER_DAY = 3_000;
-const MINUTES_SIMULATED = 30;
-const VIEWERS = 20;
 const BATCHES = 10;
 const BATCH_SIZE = 20;
+const ENTER_EXIT_ROUNDS = DEMO_VIEW_SESSIONS;
+const ENTER_EXIT_POOL = 5;
 
 const EMULATOR_AVAILABLE = Boolean(process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST);
 const SKIP_REASON = EMULATOR_AVAILABLE ? false : 'Cần Firebase Emulator; chạy npm run test:transport:emu';
@@ -139,7 +145,7 @@ before(async () => {
   await clearFirestore();
   await adminRtdb.ref().remove();
 
-  // Dữ liệu nền: 12 vi phạm phủ đủ 8 trạng thái vòng đời (bộ đếm snapshot có dữ liệu thật).
+  // Dữ liệu nền: 12 vi phạm phủ đủ 8 trạng thái vòng đời (bộ đếm nền có dữ liệu thật).
   const statuses = VIOLATION_LIFECYCLE.states.map(state => state.id);
   for (let index = 0; index < 12; index += 1) {
     const data = violationData(`VIO-Q-${index + 1}`, statuses[index % statuses.length]);
@@ -161,18 +167,18 @@ after(async () => {
   }
 });
 
-test('QUOTA-01: 30 phút trạm sinh 200 vi phạm theo lô + 20 người xem + route Function + cron nằm dưới ngân sách ngày', { skip: SKIP_REASON }, async () => {
+test('QUOTA-01: 30 phút trạm sinh 200 vi phạm theo lô + 20 người xem + 50 lượt vào ra + route Function + cron quy đổi ngày demo 8 giờ nằm trong ngân sách', { skip: SKIP_REASON }, async () => {
   resetFirestoreOps();
   const metrics = createMetrics();
   const transports = [];
   const sessions = [];
   let functionCalls = 0;
   try {
-    // 20 người xem: snapshot() rồi subscribe() từ last_seq (trường hợp tốn đọc nhất).
+    // 20 người xem: snapshot() rồi subscribe() nghe live/events RTDB từ last_seq.
     const viewers = [];
     const chunk = 5;
-    for (let start = 0; start < VIEWERS; start += chunk) {
-      const count = Math.min(chunk, VIEWERS - start);
+    for (let start = 0; start < DEMO_VIEWERS; start += chunk) {
+      const count = Math.min(chunk, DEMO_VIEWERS - start);
       const created = Array.from({ length: count }, (_, offset) => {
         const transport = createFirebaseTransport({
           ...BASE,
@@ -191,20 +197,20 @@ test('QUOTA-01: 30 phút trạm sinh 200 vi phạm theo lô + 20 người xem + 
         viewers.push({ transport, received, stop, snapshot: snaps[offset] });
       });
     }
-    assert.equal(viewers.length, VIEWERS);
+    assert.equal(viewers.length, DEMO_VIEWERS);
     assert.ok(viewers[0].snapshot.counters && viewers[0].snapshot.counters.totalAmount > 0);
     assert.equal(viewers[0].snapshot.last_seq, 0);
 
     // 20 phiên public (Anonymous Auth) ghi sessions/{uid}.
-    for (let start = 0; start < VIEWERS; start += chunk) {
-      const count = Math.min(chunk, VIEWERS - start);
+    for (let start = 0; start < DEMO_VIEWERS; start += chunk) {
+      const count = Math.min(chunk, DEMO_VIEWERS - start);
       const opened = await Promise.all(
         Array.from({ length: count }, () => openPublicSession({ ...BASE, storage: makeStorage(), metrics, maxWritesPerMinute: 20 })),
       );
       sessions.push(...opened);
       await Promise.all(opened.map((session, index) => session.write({ payload: `xem-${start + index}`, status: 'viewing' })));
     }
-    assert.equal(sessions.length, VIEWERS);
+    assert.equal(sessions.length, DEMO_VIEWERS);
 
     // Trạm giữ lease và gửi 10 lô × 20 vi phạm qua route Function.
     const station = createFirebaseTransport({
@@ -257,6 +263,30 @@ test('QUOTA-01: 30 phút trạm sinh 200 vi phạm theo lô + 20 người xem + 
     for (const viewer of viewers) {
       assert.equal(viewer.received.length, BATCHES * BATCH_SIZE, 'mỗi người xem nhận đủ sự kiện, không lặp');
     }
+    const lastEvents = (await adminRtdb.ref('live/events').once('value')).val() || {};
+    assert.equal(Object.keys(lastEvents).length, 200, 'vòng đệm giữ đúng N=200 mục cuối');
+    assert.equal(JSON.stringify(lastEvents).includes('51K-888.88'), false, 'live/events không chứa biển số');
+
+    // 50 lượt vào ra của người xem (mở/đóng kết nối RTDB và snapshot) khi live/summary đã có.
+    const pool = Array.from({ length: ENTER_EXIT_POOL }, (_, index) => {
+      const transport = createFirebaseTransport({
+        ...BASE,
+        credentials: OFFICER,
+        storage: makeStorage(),
+        metrics,
+        appName: `quota-enter-exit-${index}`,
+      });
+      transports.push(transport);
+      return transport;
+    });
+    for (let round = 0; round < ENTER_EXIT_ROUNDS; round += 1) {
+      const transport = pool[round % pool.length];
+      const snap = await transport.snapshot();
+      const stop = transport.subscribe(() => {}, { sinceSeq: snap.last_seq });
+      await wait(15);
+      stop();
+    }
+    assert.equal(ENTER_EXIT_ROUNDS, DEMO_VIEW_SESSIONS);
 
     // Cron dọn phiên: thêm phiên cũ cần xoá rồi gọi route cron một lần.
     const now = Date.now();
@@ -284,37 +314,62 @@ test('QUOTA-01: 30 phút trạm sinh 200 vi phạm theo lô + 20 người xem + 
 
     const readsTotal = metrics.firestoreReads + firestoreOps.reads;
     const writesTotal = metrics.firestoreWrites + firestoreOps.writes;
+    const rtdbReads = metrics.rtdbReads + firestoreOps.rtdbReads;
+    const rtdbWrites = metrics.rtdbWrites + firestoreOps.rtdbWrites;
+    const rtdbBytesDownloaded = metrics.rtdbBytesDownloaded + firestoreOps.rtdbBytesDownloaded;
+    const rtdbConnectionsPeak = metrics.rtdbConnectionsPeak;
+    const daily = {
+      firestoreReads: dailyFrom30Min(readsTotal),
+      firestoreWrites: dailyFrom30Min(writesTotal),
+      functionCalls: dailyFrom30Min(functionCalls),
+      rtdbDownloadBytes: dailyFrom30Min(rtdbBytesDownloaded),
+      rtdbConnectionsPeak,
+    };
     const summary = {
-      scenario: `${MINUTES_SIMULATED} phút, ${createdViolations} vi phạm qua ${BATCHES} lô × ${BATCH_SIZE}, ${VIEWERS} người xem, cron 1 lượt`,
+      scenario: `${QUOTA_MEASUREMENT_MINUTES} phút, ${createdViolations} vi phạm qua ${BATCHES} lô × ${BATCH_SIZE}, ${DEMO_VIEWERS} người xem, ${ENTER_EXIT_ROUNDS} lượt vào ra, cron 1 lượt`,
       measuredDirectly: true,
-      firestoreReads: readsTotal,
-      firestoreReadsTransport: metrics.firestoreReads,
-      firestoreReadsFunction: firestoreOps.reads,
-      firestoreWrites: writesTotal,
-      firestoreWritesTransport: metrics.firestoreWrites,
-      firestoreWritesFunction: firestoreOps.writes,
-      functionCalls,
-      rtdbReads: metrics.rtdbReads,
-      rtdbWrites: metrics.rtdbWrites,
-      budgetFirestoreReads: BUDGET_FIRESTORE_READS_PER_DAY,
-      budgetFirestoreWrites: BUDGET_FIRESTORE_WRITES_PER_DAY,
-      budgetFunctionCalls: BUDGET_FUNCTION_CALLS_PER_DAY,
+      measurementMinutes: QUOTA_MEASUREMENT_MINUTES,
+      demoDayHours: DEMO_DAY_HOURS,
+      conversionFactor: DEMO_DAY_WINDOWS,
+      measured30Min: {
+        firestoreReads: readsTotal,
+        firestoreReadsTransport: metrics.firestoreReads,
+        firestoreReadsFunction: firestoreOps.reads,
+        firestoreWrites: writesTotal,
+        firestoreWritesTransport: metrics.firestoreWrites,
+        firestoreWritesFunction: firestoreOps.writes,
+        functionCalls,
+        rtdbReads,
+        rtdbWrites,
+        rtdbBytesDownloaded,
+        rtdbConnectionsPeak,
+      },
+      dailyDemo8h: daily,
+      budget: QUOTA_BUDGET,
     };
     console.log(`QUOTA-01 ${JSON.stringify(summary)}`);
 
     assert.ok(readsTotal > 0, 'phải đo được lượt đọc Firestore');
-    assert.ok(writesTotal >= VIEWERS + createdViolations, 'phải đo được lượt ghi phiên và vi phạm');
+    assert.ok(writesTotal >= DEMO_VIEWERS + createdViolations, 'phải đo được lượt ghi phiên và vi phạm');
     assert.ok(
-      readsTotal <= BUDGET_FIRESTORE_READS_PER_DAY,
-      `đọc Firestore ${readsTotal} vượt ngân sách ${BUDGET_FIRESTORE_READS_PER_DAY}`,
+      daily.firestoreReads <= QUOTA_BUDGET.firestoreReadsPerDay,
+      `quy đổi ngày demo đọc Firestore ${daily.firestoreReads} vượt ngân sách ${QUOTA_BUDGET.firestoreReadsPerDay} (30 phút: ${readsTotal})`,
     );
     assert.ok(
-      writesTotal <= BUDGET_FIRESTORE_WRITES_PER_DAY,
-      `ghi Firestore ${writesTotal} vượt ngân sách ${BUDGET_FIRESTORE_WRITES_PER_DAY}`,
+      daily.firestoreWrites <= QUOTA_BUDGET.firestoreWritesPerDay,
+      `quy đổi ngày demo ghi Firestore ${daily.firestoreWrites} vượt ngân sách ${QUOTA_BUDGET.firestoreWritesPerDay} (30 phút: ${writesTotal})`,
     );
     assert.ok(
-      functionCalls <= BUDGET_FUNCTION_CALLS_PER_DAY,
-      `Function ${functionCalls} lượt vượt ngân sách ${BUDGET_FUNCTION_CALLS_PER_DAY}`,
+      daily.functionCalls <= QUOTA_BUDGET.functionCallsPerDay,
+      `quy đổi ngày demo Function ${daily.functionCalls} lượt vượt ngân sách ${QUOTA_BUDGET.functionCallsPerDay}`,
+    );
+    assert.ok(
+      daily.rtdbDownloadBytes <= QUOTA_BUDGET.rtdbDownloadBytesPerDay,
+      `quy đổi ngày demo tải RTDB ${daily.rtdbDownloadBytes} byte vượt ngân sách ${QUOTA_BUDGET.rtdbDownloadBytesPerDay}`,
+    );
+    assert.ok(
+      rtdbConnectionsPeak <= QUOTA_BUDGET.rtdbConnections,
+      `RTDB đồng thời ${rtdbConnectionsPeak} kết nối vượt ${QUOTA_BUDGET.rtdbConnections}`,
     );
   } finally {
     for (const session of sessions) {

@@ -10,7 +10,20 @@ import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, optionalString, readJson, requireString, stripUndefined } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
 import { addFirestoreReads, addFirestoreWrites } from '../lib/metrics.ts';
-import { prepareEventCounter, readNextEventSeq, writeEventInTransaction } from '../lib/events.ts';
+import {
+  prepareEventCounter,
+  readNextEventSeq,
+  writeEventInTransaction,
+  liveSummariesOf,
+} from '../lib/events.ts';
+import type { EventEntry, EventInput } from '../lib/events.ts';
+import {
+  applyLiveSummaryDelta,
+  ensureLiveSummary,
+  publishLiveEvents,
+} from '../lib/live.ts';
+import { liveSummaryDelta } from '../../shared/transport/live.ts';
+import type { LiveSummaryDelta } from '../../shared/transport/live.ts';
 
 const TRANSACTION_ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
 
@@ -33,9 +46,10 @@ export async function createPayment(request: Request): Promise<Response> {
   // Mã tài liệu cố định theo (uid, transaction_id): một giao dịch chỉ tạo một biên lai.
   const paymentDocId = `${actor.uid}_${transactionId}`;
 
-  const { db } = getFirebase();
+  const { db, rtdb } = getFirebase();
   const prepared = await prepareEventCounter(db);
   const now = new Date().toISOString();
+  await ensureLiveSummary(db, rtdb, now);
 
   const result = await db.runTransaction(async tx => {
     const violationRef = db.collection('violations').doc(violationId);
@@ -115,11 +129,12 @@ export async function createPayment(request: Request): Promise<Response> {
       points: amounts.points,
       updated_at: now,
       review: applied.record.review,
+      seq,
     });
     addFirestoreWrites(1);
     tx.create(paymentRef, payment);
     addFirestoreWrites(1);
-    writeEventInTransaction(tx, prepared, seq, {
+    const event: EventInput = {
       type: 'payment.received',
       at: now,
       actor: actor.uid,
@@ -127,15 +142,37 @@ export async function createPayment(request: Request): Promise<Response> {
       target_type: 'payment',
       target_id: paymentDocId,
       payload: { violation_id: violationId, amount_vnd: amount, transaction_id: transactionId },
-    }, now);
+      live: {
+        id: violationId,
+        code: typeof violation.violation_code === 'string' ? violation.violation_code : null,
+        node: typeof violation.node_id === 'string' ? violation.node_id : null,
+      },
+    };
+    writeEventInTransaction(tx, prepared, seq, event, now);
+    const nextRecord = {
+      status: 'paid',
+      points_deducted: applied.record.points_deducted ?? 0,
+      fine_vnd: amounts.fine_vnd,
+      points: amounts.points,
+    };
+    const delta: LiveSummaryDelta = liveSummaryDelta(violation, nextRecord);
+    const entry: EventEntry = { seq, event };
     return {
       deduplicated: false,
       payment,
       violation: { id: violationId, status: 'paid' },
       effects: applied.effects,
       seq,
+      __live: { entry, delta },
     };
   });
+
+  const live = (result as { __live?: { entry: EventEntry; delta: LiveSummaryDelta } }).__live;
+  delete (result as { __live?: unknown }).__live;
+  if (live) {
+    await publishLiveEvents(rtdb, liveSummariesOf([live.entry]));
+    await applyLiveSummaryDelta(rtdb, live.delta, live.entry.seq, now);
+  }
 
   return json(200, {
     id: paymentDocId,

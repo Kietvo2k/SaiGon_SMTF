@@ -8,7 +8,20 @@ import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, readJson, requireString, stripUndefined } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
 import { addFirestoreReads, addFirestoreWrites } from '../lib/metrics.ts';
-import { prepareEventCounter, readNextEventSeq, writeEventInTransaction } from '../lib/events.ts';
+import {
+  prepareEventCounter,
+  readNextEventSeq,
+  writeEventInTransaction,
+  liveSummariesOf,
+} from '../lib/events.ts';
+import type { EventEntry, EventInput } from '../lib/events.ts';
+import {
+  applyLiveSummaryDelta,
+  ensureLiveSummary,
+  publishLiveEvents,
+} from '../lib/live.ts';
+import { liveSummaryDelta } from '../../shared/transport/live.ts';
+import type { LiveSummaryDelta } from '../../shared/transport/live.ts';
 
 export async function resolveComplaint(request: Request, id: string): Promise<Response> {
   const actor = await requireActor(request, ['officer', 'commander', 'admin']);
@@ -21,9 +34,10 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
   const target = action === 'confirm' ? 'upheld' : 'cancelled';
   const complaintStatus = action === 'confirm' ? 'rejected' : 'resolved';
 
-  const { db } = getFirebase();
+  const { db, rtdb } = getFirebase();
   const prepared = await prepareEventCounter(db);
   const now = new Date().toISOString();
+  await ensureLiveSummary(db, rtdb, now);
 
   const result = await db.runTransaction(async tx => {
     const complaintRef = db.collection('complaints').doc(id);
@@ -64,6 +78,7 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
       points: amounts.points,
       updated_at: now,
       review,
+      seq,
     });
     addFirestoreWrites(1);
     tx.update(complaintRef, stripUndefined({
@@ -74,7 +89,7 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
       updated_at: now,
     }));
     addFirestoreWrites(1);
-    writeEventInTransaction(tx, prepared, seq, {
+    const event: EventInput = {
       type: 'complaint.resolved',
       at: now,
       actor: actor.uid,
@@ -87,7 +102,21 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
         violation_status: next.status,
         effects: applied.effects,
       }),
-    }, now);
+      live: {
+        id: violationId,
+        code: typeof violation.violation_code === 'string' ? violation.violation_code : null,
+        node: typeof violation.node_id === 'string' ? violation.node_id : null,
+      },
+    };
+    writeEventInTransaction(tx, prepared, seq, event, now);
+    const nextRecord = {
+      status: next.status,
+      points_deducted: next.points_deducted ?? 0,
+      fine_vnd: amounts.fine_vnd,
+      points: amounts.points,
+    };
+    const delta: LiveSummaryDelta = liveSummaryDelta(violation, nextRecord);
+    const entry: EventEntry = { seq, event };
     return {
       id,
       status: complaintStatus,
@@ -97,8 +126,16 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
       violation: { id: violationId, status: next.status, points_deducted: next.points_deducted ?? 0 },
       effects: applied.effects,
       seq,
+      __live: { entry, delta },
     };
   });
+
+  const live = (result as { __live?: { entry: EventEntry; delta: LiveSummaryDelta } }).__live;
+  delete (result as { __live?: unknown }).__live;
+  if (live) {
+    await publishLiveEvents(rtdb, liveSummariesOf([live.entry]));
+    await applyLiveSummaryDelta(rtdb, live.delta, live.entry.seq, now);
+  }
 
   return json(200, result);
 }
