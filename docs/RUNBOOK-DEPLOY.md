@@ -17,7 +17,7 @@ node scripts/release/preflight.mjs
 
 `build-public.mjs` build SPA, lấy đúng tệp trong allowlist `public-manifest.json` (≤ 80 MB) và ghi `work/smtf-agent/release/release-manifest.json` (ngoài thư mục gói phục vụ, không theo dõi Git). `preflight.mjs` kiểm `vercel.json`, `.env.example`, ngân sách gói, khoá bí mật, domain ngoài allowlist, test Security Rules trên Firebase Emulator với cổng riêng và `npm run check` (dùng `--skip-check` khi muốn bỏ qua `npm run check`).
 
-> **Lưu ý trước khi phát hành:** `server/lib/firebase.ts` hiện khởi tạo Admin SDK bằng application default và **chưa đọc** biến `FIREBASE_SERVICE_ACCOUNT_JSON`. Biến này đã có trong `.env.example`; cần một lát nhỏ bổ sung `credential: cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON))` cho Function trước khi bản public ghi được Firestore/Auth/RTDB thật (ghi chú trong [tasks/M5-DEPLOY/STATUS.md](../tasks/M5-DEPLOY/STATUS.md)).
+> Function đọc service account từ biến `FIREBASE_SERVICE_ACCOUNT_JSON` (JSON trên một dòng) bằng `cert()`; thiếu hoặc sai thì route trả 503 rõ ràng (M1-HARDEN).
 
 ## 1. Tạo project Firebase (gói Spark)
 

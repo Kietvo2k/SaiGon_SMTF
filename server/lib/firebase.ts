@@ -1,6 +1,6 @@
 // Khởi tạo Firebase Admin SDK dùng chung cho mọi route Function (M1-FUNCTIONS, M1-HARDEN).
 // - Emulator (có FIRESTORE_EMULATOR_HOST): không cần service account; từ chối trộn với project thật.
-// - Production: đọc FIREBASE_SERVICE_ACCOUNT (JSON trong một biến môi trường), dùng cert().
+// - Production: đọc FIREBASE_SERVICE_ACCOUNT_JSON (JSON trong một biến môi trường), dùng cert().
 //   Thiếu/sai cấu hình trả HttpError 503 rõ ràng, không để lỗi chưa bắt.
 import { cert, initializeApp, getApps } from 'firebase-admin/app';
 import type { App, ServiceAccount } from 'firebase-admin/app';
@@ -44,16 +44,17 @@ export function resolveProjectId(
 export function serviceAccountFromEnv(
   env: Record<string, string | undefined> = process.env,
 ): Record<string, unknown> | null {
-  const raw = env.FIREBASE_SERVICE_ACCOUNT;
+  // Tên chuẩn là FIREBASE_SERVICE_ACCOUNT_JSON (khớp .env.example và runbook); nhận thêm tên cũ.
+  const raw = env.FIREBASE_SERVICE_ACCOUNT_JSON ?? env.FIREBASE_SERVICE_ACCOUNT;
   if (typeof raw !== 'string' || !raw.trim()) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new HttpError(503, 'SERVICE_UNAVAILABLE', 'FIREBASE_SERVICE_ACCOUNT không phải JSON hợp lệ');
+    throw new HttpError(503, 'SERVICE_UNAVAILABLE', 'FIREBASE_SERVICE_ACCOUNT_JSON không phải JSON hợp lệ');
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new HttpError(503, 'SERVICE_UNAVAILABLE', 'FIREBASE_SERVICE_ACCOUNT phải là một đối tượng JSON');
+    throw new HttpError(503, 'SERVICE_UNAVAILABLE', 'FIREBASE_SERVICE_ACCOUNT_JSON phải là một đối tượng JSON');
   }
   const account = parsed as Record<string, unknown>;
   if (typeof account.client_email !== 'string' || !account.client_email
@@ -61,7 +62,7 @@ export function serviceAccountFromEnv(
     throw new HttpError(
       503,
       'SERVICE_UNAVAILABLE',
-      'FIREBASE_SERVICE_ACCOUNT thiếu client_email hoặc private_key',
+      'FIREBASE_SERVICE_ACCOUNT_JSON thiếu client_email hoặc private_key',
     );
   }
   return account;
@@ -83,7 +84,7 @@ export function buildFirebaseAppOptions(
     throw new HttpError(
       503,
       'SERVICE_UNAVAILABLE',
-      'Thiếu cấu hình FIREBASE_SERVICE_ACCOUNT (JSON service account) cho môi trường production',
+      'Thiếu cấu hình FIREBASE_SERVICE_ACCOUNT_JSON (JSON service account) cho môi trường production',
     );
   }
   const fallbackProject = typeof account.project_id === 'string' ? account.project_id : undefined;
