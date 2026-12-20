@@ -4,6 +4,7 @@
 import { buildSignalPlan32 } from './signal-plan-32.js?v=32c';
 import { createSignalController32 } from './traffic-controller-32.js?v=32c';
 import { regionById } from './city-region-31.js?v=31a';
+import { squareCenter32 } from './city-lock-32.js?v=32c';
 // T9 — đèn 3D Hàng Xanh: tái xuất để webgpu-materials-24.js gọi qua `smartMod.installSignals32`.
 export { createTrafficSignals32, installSignals32 } from './traffic-signals-32.js?v=32c';
 // T10 — camera render-to-texture: tái xuất để webgpu-materials-24.js gọi `smartMod.installCameraCapture32`
@@ -51,10 +52,11 @@ export const NORTH_BRIDGE_NAME_32 = 'Cầu Sài Gòn';
 // M5a — khóa khu Bắc cho xe: mọi lần đặt khu của sim đều đưa về đúng khu Bắc (biên 0 + ngoại lệ cầu Sài Gòn).
 // Lý do: mô-đun mật độ đặt khu cho xe lúc nạp (previewRegion cho từng khu, rồi khôi phục) bằng regionTrafficPayload
 // (biên 250, không ngoại lệ cầu) — sau đó cầu Sài Gòn mất hết xe và khu có thể đổi sang khu bị khóa. Trả về hàm gỡ khóa.
-export function lockNorthRegion32(traffic, polygon) {
+// M2-DECLUTTER: bridgeOpts mặc định giữ ngoại lệ cầu Sài Gòn (đa giác khu Bắc); cảnh ô chữ nhật truyền {} để xe không ra ngoài ô.
+export function lockNorthRegion32(traffic, polygon, bridgeOpts = NORTH_BRIDGE_OPTS_32) {
   if (!traffic || typeof traffic.setRegion !== 'function' || !Array.isArray(polygon)) return null;
   const orig = traffic.setRegion;
-  const payload = () => ({ id: 'bac', polygon: polygon.map(p => [p[0], p[1]]), margin: 0, ...NORTH_BRIDGE_OPTS_32 });
+  const payload = () => ({ id: 'bac', polygon: polygon.map(p => [p[0], p[1]]), margin: 0, ...bridgeOpts });
   traffic.setRegion = () => orig(payload());
   const out = traffic.setRegion();
   return { out, restore() { traffic.setRegion = orig; } };
@@ -163,6 +165,9 @@ export const NORTH_TOUR_32 = [
   { key: 'ctn', label: 'Cầu Thị Nghè' },
   { key: 'bac', label: 'Toàn khu Bắc' }
 ];
+// M2-DECLUTTER: góc "Toàn khu Bắc" nhìn trọn ô chữ nhật (4720 × 2300 m) trên màn 16:9; tâm = tâm ô.
+// Tâm lệch +300 m về phía đông (ô lệch trái, nhường bảng phải) và 250 m về phía bắc (ô thấp xuống, nhường khối điều hướng trái trên).
+export const NORTH_BAC_VIEW_32 = Object.freeze({ target: Object.freeze([squareCenter32()[0] + 300, 0, squareCenter32()[1] - 250]), distance: 4700, az: 0, polar: 0.34 });
 export const NORTH_CONE_KEY_32 = 'hx';   // góc cận cảnh: bật "Vùng quan sát camera" mặc định
 
 const centerOf32 = values => {
@@ -198,7 +203,9 @@ export function buildNorthViews32({ graph = null, nodeMap = [], registry = null 
     || roadCenter32(graph, r => /Cầu Sài Gòn/.test(r.name || '')) || [1713, 0, -2201];
   const ctn = roadCenter32(graph, r => /Cầu Thị Nghè/.test(r.name || '')) || [-800, 0, -350];
   const region = regionById('bac');
-  const bacView = (region && region.view) || { target: [-800, 0, -1950], distance: 5000, az: .45, polar: .63 };
+  // M2-DECLUTTER: "Toàn khu Bắc" nhìn trọn ô chữ nhật (NORTH_SQUARE_32): tâm ô, hướng nhìn căn trục.
+  const [sqx, sqz] = squareCenter32();
+  const bacView = NORTH_BAC_VIEW_32 || (region && region.view) || { target: [sqx, 0, sqz], distance: 5000, az: 0, polar: .5 };
   const views = {
     hx: { target: hx, distance: 120, az: 0.6, polar: 1.1, label: 'Ngã tư Hàng Xanh · cận cảnh' },
     l81: { target: l81, distance: 420, az: 0.6, polar: 1.02, label: 'LANDMARK 81' },

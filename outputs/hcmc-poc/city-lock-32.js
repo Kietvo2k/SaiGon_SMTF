@@ -226,6 +226,20 @@ export const LOCK_TINT_32 = Object.freeze({ land: '#7a7e81', water: '#455d6d' })
 export const LOCK_RENDER_TARGET_32 = Object.freeze({ land: '#9aa0a6', water: '#7f97a6' });
 export const LOCK_MASK_32 = Object.freeze({ x0: -3400, z0: -3400, size: 6800, n: 1024 });
 
+/*
+ * M2-DECLUTTER — ô cảnh app=smart: MỘT hình chữ nhật căn trục bao khu Bắc (bao đa giác `bac` trong phạm vi dữ liệu thành phố
+ * x ±3007, z ±3206). Nền, đường, nước, cây đều kết thúc đúng ở mép ô; ngoài ô là nền trơn; xe chỉ chạy trong ô.
+ * Không dùng ô vuông tuyệt đối: ô vuông 4,7 km phải kéo thêm ba khu đang khóa vào cảnh.
+ * Nguồn duy nhất: script build dữ liệu (build-bac-assets.mjs) và manifest `square` đọc từ đây.
+ */
+export const NORTH_SQUARE_32 = Object.freeze({ x0: -3000, z0: -3200, x1: 1720, z1: -900 });
+export const squareContains32 = (x, z, sq = NORTH_SQUARE_32) => x >= sq.x0 && x <= sq.x1 && z >= sq.z0 && z <= sq.z1;
+export const squareBbox32 = (sq = NORTH_SQUARE_32) => [sq.x0, sq.z0, sq.x1, sq.z1];
+export const squareCenter32 = (sq = NORTH_SQUARE_32) => [(sq.x0 + sq.x1) / 2, (sq.z0 + sq.z1) / 2];
+export const squarePolygon32 = (sq = NORTH_SQUARE_32) => [[sq.x0, sq.z0], [sq.x1, sq.z0], [sq.x1, sq.z1], [sq.x0, sq.z1]];
+// Hàm khu theo ô: trong ô = 'bac', ngoài ô = null (thay regionOf đa giác ở các bộ lọc khóa khu của app smart).
+export const squareRegionOf32 = (x, z, sq = NORTH_SQUARE_32) => squareContains32(x, z, sq) ? NORTH_REGION_ID_32 : null;
+
 // Signature có tâm ngoài khu northId: ẩn (true).
 export function signatureHidden32(x, z, regionOf, northId = NORTH_REGION_ID_32) {
   return regionOf(x, z) !== northId;
@@ -246,5 +260,6 @@ export function lockMaskGrid32(regionOf, { x0 = LOCK_MASK_32.x0, z0 = LOCK_MASK_
 export const CITY_LOCK_PURE_32 = Object.freeze({
   version: CITY_LOCK_32_VERSION,
   selectNorthBuildings32, lockRoadFilter32, northCameraLimits32, clampNorthCamera32, lockRegionLabels32,
-  signatureHidden32, bridgeHidden32, lockMaskGrid32, roadPoints32
+  signatureHidden32, bridgeHidden32, lockMaskGrid32, roadPoints32,
+  squareContains32, squarePolygon32, squareRegionOf32
 });

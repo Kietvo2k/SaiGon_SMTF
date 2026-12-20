@@ -139,7 +139,12 @@ function createSkyTexture(top,middle,bottom){
   context.fillStyle=gradient;context.fillRect(0,0,2,256);
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.generateMipmaps=false;texture.minFilter=THREE.LinearFilter;return texture;
 }
-const skyTextures={
+// M2-DECLUTTER: app smart — ngoài ô khu Bắc là nền TRƠN một màu (không gradient bầu trời), mép ô đọc rõ.
+const skyTextures=isSmart32?{
+  day:createSkyTexture('#bfccd2','#bfccd2','#bfccd2'),
+  golden:createSkyTexture('#bfae9c','#bfae9c','#bfae9c'),
+  night:createSkyTexture('#0a1822','#0a1822','#0a1822')
+}:{
   day:createSkyTexture('#287eb4','#79bfe2','#f3f8fb'),
   golden:createSkyTexture('#766f6b','#9b806f','#c6a079'),
   night:createSkyTexture('#010610','#040d18','#0b1620')
@@ -294,9 +299,11 @@ function tri(a,b,c,ta,tb,tc,tint,surface,kind,seed,direct){
 // M2a — app smart: khóa 3 khu trung-tâm/ven-song/nam (chỉ giữ đường ≥ secondary) và dồn xe khu Bắc lên cạnh ≥ tertiary.
 // Chỉ chạy khi ?app=smart; chế độ classic không đổi. Bộ lọc thuần ở city-lock-32.js (test Node riêng).
 const signatureGate=createSignatureGate31({buildings:renderBuildings});
-let lock32=null,lockFactor32=null;   // lockFactor32: 1 ở khu khóa, 0 trong khu Bắc (mặt nạ tô xám đất/công viên/nước)
+let lock32=null,lockFactor32=null,lockRegionOf=regionOf,lockSquareContains32=null;
+// Khu cho mô-đun mật độ (cây, chi tiết, bộ chọn khu): app smart coi cả ô chữ nhật là khu Bắc, phần đa giác Bắc nằm ngoài ô thuộc khu lân cận.
+const regionOfSmart=(x,z)=>{if(!lockSquareContains32)return regionOf(x,z);if(lockSquareContains32(x,z))return 'bac';const id=regionOf(x,z);return id==='bac'?'trung-tam':id;};   // M2-DECLUTTER: app smart dùng ô chữ nhật khu Bắc (squareRegionOf32) thay đa giác cho mọi bộ lọc khóa khu   // lockFactor32: 1 ở khu khóa, 0 trong khu Bắc (mặt nạ tô xám đất/công viên/nước)
 if(isSmart32){
-  const lockMod32=await import('./city-lock-32.js?v=32a');
+  const lockMod32=await import('./city-lock-32.js?v=32c');lockRegionOf=lockMod32.squareRegionOf32;lockSquareContains32=lockMod32.squareContains32;
   const signalRows=(await import('./signal-plan-32.js?v=32c')).SIGNAL_PLAN_32;
   const registry32=(await import('./signature-registry-31.js?v=31a')).loadSignatureRegistry();
   const nodeById=new Map((window.ROAD_GRAPH_31?.nodes||[]).map(node=>[node.id,node]));
@@ -305,7 +312,7 @@ if(isSmart32){
   const sigIdx=new Set(),sigIds=new Set(),bldCenter=new Map();
   renderBuildings.forEach((building,i)=>{
     if(!building.center)return;const id=Number(building.id);bldCenter.set(id,building.center);
-    if(registry32.isSignatureBuilding(id)&&lockMod32.signatureHidden32(building.center[0],building.center[1],regionOf)){sigIdx.add(i);sigIds.add(id);}
+    if(registry32.isSignatureBuilding(id)&&lockMod32.signatureHidden32(building.center[0],building.center[1],lockRegionOf)){sigIdx.add(i);sigIds.add(id);}
   });
   const wayIndex=new Map(D.roads.map((road,i)=>[Number(road.id),i]));
   const bridgeHide=new Set(),bridgeKeep=new Set();
@@ -313,22 +320,31 @@ if(isSmart32){
     const indices=(entry.ids||[]).map(id=>wayIndex.get(Number(id))).filter(i=>i!==undefined);
     if(!indices.length)continue;
     const points=indices.flatMap(i=>lockMod32.roadPoints32(D.roads[i]));
-    for(const i of indices)(lockMod32.bridgeHidden32(points,regionOf)?bridgeHide:bridgeKeep).add(i);
+    for(const i of indices)(lockMod32.bridgeHidden32(points,lockRegionOf)?bridgeHide:bridgeKeep).add(i);
   }
   for(const i of bridgeKeep)bridgeHide.delete(i);
-  const roadsFilter=lockMod32.lockRoadFilter32({roads:D.roads,regionOf,signalPoints,isSignatureWay:id=>registry32.isSignatureWay(id)});
+  const roadsFilter=lockMod32.lockRoadFilter32({roads:D.roads,regionOf:lockRegionOf,signalPoints,isSignatureWay:id=>registry32.isSignatureWay(id)});
   for(const i of bridgeHide)roadsFilter.hidden.add(i);
   const simHidden=new Set(roadsFilter.hidden);for(const index of roadsFilter.keptMinor)simHidden.add(index);
-  const buildingsFilter=lockMod32.selectNorthBuildings32({buildings:renderBuildings,roads:D.roads,regionOf,isSignature:id=>signatureGate.isSignatureBuilding(id)});
-  const cameraLimits=lockMod32.northCameraLimits32(REGIONS_31.find(region=>region.id===lockMod32.NORTH_REGION_ID_32).bbox);
+  const buildingsFilter=lockMod32.selectNorthBuildings32({buildings:renderBuildings,roads:D.roads,regionOf:lockRegionOf,isSignature:id=>signatureGate.isSignatureBuilding(id)});
+  const cameraLimits=lockMod32.northCameraLimits32(lockMod32.squareBbox32(),{maxDistance:lockMod32.CAMERA_MAX_DISTANCE_32});
   lock32={mod:lockMod32,hidden:roadsFilter.hidden,simHidden,stats:roadsFilter.stats,signalPoints,buildings:buildingsFilter,boxes:[],cameraLimits,
     signatureHiddenIdx:sigIdx,signatureHiddenIds:sigIds,bridgeHiddenIdx:bridgeHide,bridgeKeptIdx:bridgeKeep,bldCenter,registry:registry32,hiddenModules:new Set(),moduleRefs:{}};
-  // M2c — mặt nạ khu khóa 1024² (≈6,6 m/ô) lấy mẫu bằng texture: nền đất, công viên, nước khu khóa đổi màu, sông vẫn thấy.
-  const maskCfg=lockMod32.LOCK_MASK_32;
-  const lockMaskTexture=new THREE.DataTexture(lockMod32.lockMaskGrid32(regionOf,maskCfg),maskCfg.n,maskCfg.n,THREE.RedFormat);
-  lockMaskTexture.magFilter=THREE.LinearFilter;lockMaskTexture.minFilter=THREE.LinearFilter;lockMaskTexture.generateMipmaps=false;
-  lockMaskTexture.wrapS=THREE.ClampToEdgeWrapping;lockMaskTexture.wrapT=THREE.ClampToEdgeWrapping;lockMaskTexture.needsUpdate=true;
-  lockFactor32=texture(lockMaskTexture,vec2(positionWorld.x,positionWorld.z).sub(vec2(maskCfg.x0,maskCfg.z0)).div(maskCfg.size)).r;
+  // M2-DECLUTTER — mặt nạ khu khóa theo ô chữ nhật, tính giải tích trong shader (mép sắc nét, không lấy mẫu texture 1024²):
+  // 0 trong ô khu Bắc, 1 ngoài ô. Ngoài ô còn bị cắt bởi mặt phẳng cắt toàn cục bên dưới nên chỉ còn nền trơn.
+  const sq32=lockMod32.NORTH_SQUARE_32;
+  const insideSquare32=step(float(sq32.x0),positionWorld.x).mul(step(positionWorld.x,float(sq32.x1))).mul(step(float(sq32.z0),positionWorld.z)).mul(step(positionWorld.z,float(sq32.z1)));
+  lockFactor32=float(1).sub(insideSquare32);
+  // WebGPURenderer r186 không có renderer.clippingPlanes: cắt toàn cảnh bằng ClippingGroup chứa mọi đối tượng thêm vào scene từ đây
+  // (nền, đường, nước, cây, xe, đèn...). Mặc định (hợp) cắt phần nằm ngoài giao của 4 nửa không gian = đúng hình chữ nhật.
+  try{
+    const clipGroup=new THREE.ClippingGroup();clipGroup.name='M2-DECLUTTER · cắt ô khu Bắc';
+    clipGroup.clippingPlanes=[new THREE.Plane(new THREE.Vector3(1,0,0),-sq32.x0),new THREE.Plane(new THREE.Vector3(-1,0,0),sq32.x1),new THREE.Plane(new THREE.Vector3(0,0,1),-sq32.z0),new THREE.Plane(new THREE.Vector3(0,0,-1),sq32.z1)];
+    scene.add(clipGroup);
+    scene.add=(...objects)=>{for(const object of objects)if(object!==clipGroup)clipGroup.add(object);return scene;};
+    scene.remove=(...objects)=>{for(const object of objects)if(object.parent)object.parent.remove(object);return scene;};
+    lock32.clipGroup=clipGroup;lock32.setClip=on=>{clipGroup.enabled=!!on;};   // setClip: công cụ QA/đo (tắt cắt để so tam giác)
+  }catch(error){console.warn('Cắt cảnh theo ô khu Bắc thất bại',error);}
   materialStatus.lock32={version:lockMod32.CITY_LOCK_32_VERSION,roads:roadsFilter.stats,buildings:{before:buildingsFilter.before,ordinary:buildingsFilter.ordinary,signature:buildingsFilter.signature,keptOrdinary:buildingsFilter.keptOrdinary,dropped:buildingsFilter.dropped,keptPercent:+(buildingsFilter.ratio*100).toFixed(1)},hiddenRoads:roadsFilter.hidden.size,simHiddenRoads:simHidden.size,signalPoints:signalPoints.length,cameraLimits,
     signature:{buildingsHidden:sigIdx.size,bridgeWaysHidden:bridgeHide.size,bridgeWaysKept:bridgeKeep.size},tint:lockMod32.LOCK_TINT_32};
 }
@@ -340,7 +356,7 @@ for(let bi=0;bi<renderBuildings.length;bi++){
   if(lock32&&lock32.signatureHiddenIdx.has(bi)){faceEnds.push(positions.length/9);continue;}   // M2c: signature ngoài khu Bắc không vẽ
   // M2a: nhà thường khu Bắc → bỏ chi tiết dựng sẵn; nhà giữ lại (tâm ≤ 40 m tim trunk/primary/secondary) vào danh sách hộp đơn giản.
   if(lock32&&lock32.buildings.ordinaryIndices.has(bi)){
-    if(lock32.buildings.indices.has(bi))lock32.boxes.push(b);
+    // M2-DECLUTTER: không còn hộp nhà tối giản (khối trắng); nhà thường chỉ bỏ, không vẽ.
     faceEnds.push(positions.length/9);continue;
   }
   const kind=classify(b),seed=hash01(b.id),tones=baseColors(b,kind);
@@ -400,12 +416,13 @@ if(lock32&&lock32.boxes.length){
 // đổi màu bằng lockFactor32 trong vật liệu của chúng (ground/parks/water bên dưới). Viền khu Bắc là dải phẳng sáng rộng
 // 26 m ở y=1.25 (Line của WebGPU chỉ 1 px nên không dùng Line).
 if(lock32){
-  const bacPoly=regionById('bac').polygon,borderPoints=[];
-  ribbon([...bacPoly,bacPoly[0]],26,1.25,borderPoints);
+  // M2-DECLUTTER: viền là dải phẳng 14 m nằm trong mép ô chữ nhật (mép ngoài trùng mặt phẳng cắt) → mép cảnh gọn, thẳng.
+  const sqB=lock32.mod.NORTH_SQUARE_32,bw=14,bi2=bw/2,borderPoints=[];
+  ribbon([[sqB.x0+bi2,sqB.z0+bi2],[sqB.x1-bi2,sqB.z0+bi2],[sqB.x1-bi2,sqB.z1-bi2],[sqB.x0+bi2,sqB.z1-bi2],[sqB.x0+bi2,sqB.z0+bi2]],bw,1.25,borderPoints);
   const borderGeometry=new THREE.BufferGeometry();borderGeometry.setAttribute('position',new THREE.Float32BufferAttribute(borderPoints,3));borderGeometry.computeVertexNormals();
-  const borderMaterial=new THREE.MeshStandardNodeMaterial({color:'#ffd23f',emissive:'#ffb300',emissiveIntensity:1.3,roughness:.5});
-  const border=new THREE.Mesh(borderGeometry,borderMaterial);border.name='M2a · viền khu Bắc';border.renderOrder=6;scene.add(border);
-  lock32.border=border;materialStatus.lock32.border={widthM:26,triangles:borderPoints.length/9};
+  const borderMaterial=new THREE.MeshStandardNodeMaterial({color:'#ffd23f',emissive:'#ffb300',emissiveIntensity:.9,roughness:.5});
+  const border=new THREE.Mesh(borderGeometry,borderMaterial);border.name='M2-DECLUTTER · viền ô khu Bắc';border.renderOrder=6;scene.add(border);
+  lock32.border=border;materialStatus.lock32.border={widthM:bw,triangles:borderPoints.length/9,square:[sqB.x0,sqB.z0,sqB.x1,sqB.z1]};
 }
 
 setProgress(57,'Đang biên dịch vật liệu TSL…');
@@ -894,7 +911,7 @@ materialStatus.motion={roadSource:'ROAD_GRAPH_31 (OSM centerlines)',vessels:vess
 materialStatus.traffic={};
 // isSmart32 đã khai báo trước vòng dựng công trình.
 let createTraffic=createTraffic31,smartMod=null;
-if(isSmart32){({createTraffic31:createTraffic}=await import('./city-traffic-31.js?v=32c'));smartMod=await import('./smart-app-32.js?v=32c');}
+if(isSmart32){({createTraffic31:createTraffic}=await import('./city-traffic-31.js?v=32c'));smartMod=await import('./smart-app-32.js?v=32d');}
 const smartPrep=smartMod?await smartMod.prepareSmart32({graph:window.ROAD_GRAPH_31}):null;const smartSignalPlan=smartPrep?smartPrep.signalPlan:null;
 const smartRoute=smartMod?smartMod.createRouteBias32():null;const simWidthOf=index=>roadWidth31(D.roads[index],widths);const simDrawn=index=>!D.roads[index].tunnel&&window.ROAD_GRAPH_31.roads[index].skipRender!=='hide'&&!(lock32&&lock32.simHidden.has(index));const traffic=createTraffic({scene:trafficGroup,graph:window.ROAD_GRAPH_31,roads:D.roads,widthOf:simWidthOf,drawn:simDrawn,roadNetwork,nightLevel,camera,getLight:()=>activeLight,status:materialStatus.traffic,motionStatus:materialStatus.motion,signalPlan:smartSignalPlan,breakerS:smartMod?smartMod.SMART_BREAKER_S:undefined,routeBias:smartRoute?smartRoute.routeBias:null,demand:smartMod?smartMod.NORTH_DEMAND_32:null,behavior:smartMod&&smartPrep?smartMod.smartBehavior32({graph:window.ROAD_GRAPH_31,nodeMap:smartPrep.nodeMap,cameras:smartPrep.cameras}):null});
 const smartApp=smartMod?smartMod.initSmartApp32({scene,camera,renderer,traffic,status:materialStatus.traffic,root:document}):null;
@@ -927,9 +944,9 @@ const bridgesApi=materialStatus.bridges.api;
 // bật lại root.visible mỗi khung. Tâm module: hộp bao (module có hình học sẵn) hoặc tâm công trình registry của module.
 if(lock32){
   const boxCenter=objects=>{const box=new THREE.Box3();for(const object of objects)box.expandByObject(object);return box.isEmpty()?null:[(box.min.x+box.max.x)/2,(box.min.z+box.max.z)/2];};
-  const outsideCenter=center=>!!center&&lock32.mod.signatureHidden32(center[0],center[1],regionOf);
+  const outsideCenter=center=>!!center&&lock32.mod.signatureHidden32(center[0],center[1],lockRegionOf);
   const registryCenters=prefix=>lock32.registry.entries.filter(e=>e.kind==='building'&&e.key.startsWith(prefix)).flatMap(e=>(e.ids||[]).map(id=>lock32.bldCenter.get(Number(id)))).filter(Boolean);
-  const allOutside=list=>list.length>0&&list.every(([x,z])=>lock32.mod.signatureHidden32(x,z,regionOf));
+  const allOutside=list=>list.length>0&&list.every(([x,z])=>lock32.mod.signatureHidden32(x,z,lockRegionOf));
   const bdMeshes=bridgesApi?.signature||[];
   for(const [key,objects] of [['ba-son-bridge-structure',[bridgeGroup]],['marina-central-detail',[marinaDetail]],['grand-marina-detail',[grandMarinaDetail]],['bach-dang-footbridge-structure',bdMeshes]]){
     lock32.moduleRefs[key]=objects;
@@ -947,9 +964,9 @@ const cityDensity=createDensityController31({
   gate:signatureGate,buildingChunks:cityChunks,
   // Bước G3: LOD theo khoảng cách tới camera (tính theo ô 500 m): cây trong bán kính 1 100 m vẽ thân + 3 tán, xa hơn vẽ khối tán
   // xa (như 30B ở cameraDistance > 2500 nhưng áp theo từng ô); chi tiết 28 chỉ vẽ trong bán kính còn nhìn thấy được.
-  treeDensity:createInstanceDensity31({sources:[{mesh:trunks,key:'trunks'},{mesh:canopies,stride:3,key:'canopies'},{mesh:farCanopies,key:'farCanopies',far:true}],items:trees,isProtected:(x,z)=>signatureGate.protects(x,z,'tree'),cellSize:500,lod:{nearM:TREE_NEAR_M,protectM:2500,padM:30},label:'Cây 31E',regionOf}),
-  detailDensity:(()=>{const list=[];cityDetailRuntime.root.traverse(o=>{if(o.isInstancedMesh)list.push(o);});return list.map(mesh=>createInstanceDensity31({sources:[{mesh}],items:instanceItems31(mesh),isProtected:(x,z)=>signatureGate.protects(x,z,'detail'),cellSize:1000,lod:{nearM:DETAIL_VISIBLE_M[mesh.name]??900,padM:60},regionOf}));})(),
-  fixtureDensity:createInstanceDensity31({sources:[{mesh:fixtures,key:'roofFixtures'}],items:roofFixtures,isProtected:(x,z)=>signatureGate.protects(x,z,'detail'),regionOf}),
+  treeDensity:createInstanceDensity31({sources:[{mesh:trunks,key:'trunks'},{mesh:canopies,stride:3,key:'canopies'},{mesh:farCanopies,key:'farCanopies',far:true}],items:trees,isProtected:(x,z)=>signatureGate.protects(x,z,'tree'),cellSize:500,lod:{nearM:TREE_NEAR_M,protectM:2500,padM:30},label:'Cây 31E',regionOf:regionOfSmart}),
+  detailDensity:(()=>{const list=[];cityDetailRuntime.root.traverse(o=>{if(o.isInstancedMesh)list.push(o);});return list.map(mesh=>createInstanceDensity31({sources:[{mesh}],items:instanceItems31(mesh),isProtected:(x,z)=>signatureGate.protects(x,z,'detail'),cellSize:1000,lod:{nearM:DETAIL_VISIBLE_M[mesh.name]??900,padM:60},regionOf:regionOfSmart}));})(),
+  fixtureDensity:createInstanceDensity31({sources:[{mesh:fixtures,key:'roofFixtures'}],items:roofFixtures,isProtected:(x,z)=>signatureGate.protects(x,z,'detail'),regionOf:regionOfSmart}),
   minimalMerges:[createMinimalMerge31(heroCorridor.architecture,{name:'Gộp Tối thiểu · kiến trúc hero'}),createMinimalMerge31(heroCorridor.publicRealm,{name:'Gộp Tối thiểu · không gian công cộng hero'}),createMinimalMerge31([bridgeGroup,marinaDetail,grandMarinaDetail,bridgesApi?.root],{name:'Gộp Tối thiểu · cầu và Marina',frame:scene})],
   structureRoots:[bridgeGroup,marinaDetail,grandMarinaDetail,...(bridgesApi?.meshes||[])],
   vesselDetail:[vesselCabins,vesselWindows,...vesselWakes],
@@ -960,7 +977,7 @@ const cityDensity=createDensityController31({
     ways:()=>D.roads.filter((road,index)=>roadNetwork.pieces(index).length).map(road=>road.id),
     modules:Object.fromEntries(Object.entries({'ba-son-bridge-structure':bridgeGroup,'bach-dang-footbridge-structure':bridgesApi?.signature||[],'marina-central-detail':marinaDetail,'grand-marina-detail':grandMarinaDetail,'hero-corridor-module':heroCorridor.root,'extra-identity-facades-module':identityFacades.root}).filter(([key])=>!(lock32&&lock32.hiddenModules.has(key))))   // M2c: module đã ẩn không đếm là đang hiển thị
   },
-  regionOf,regionStatus:materialStatus.region,onRegionChange:event=>onRegionChosen(event),
+  regionOf:regionOfSmart,regionStatus:materialStatus.region,onRegionChange:event=>onRegionChosen(event),
   defaultLevel:modePreset.density,
   ui:{root:$('#densityControl'),counts:$('#densityCounts'),regionRoot:$('#regionControl'),regionCounts:$('#regionCounts'),suggest:$('#densitySuggest'),suggestText:$('#densitySuggestText'),suggestApply:$('[data-density-apply]'),suggestDismiss:$('[data-density-dismiss]')},
   params,status:materialStatus.density,getFps:()=>adaptiveQuality.fps,lowFps:visualQuality.targetLowFps
@@ -971,13 +988,14 @@ setProgress(84,'Đang hoàn tất cảnh và biên dịch pipeline…');
 
 const places=[['BITEXCO',106.70435,10.7716,278],['NGUYỄN HUỆ',106.7035,10.7751,18],['BẾN BẠCH ĐẰNG',106.7067,10.7762,16],['NHÀ HÁT THÀNH PHỐ',106.7033,10.7765,34],['QUẢNG TRƯỜNG LAM SƠN',106.7030,10.7768,16],['ĐỒNG KHỞI',106.7027,10.7776,18],['LANDMARK 81',106.7219,10.7949,470],['MARINA CENTRAL · 240 M',106.707826,10.782198,252],['GRAND MARINA · 4 THÁP',106.70895,10.78472,184],['CẦU BA SON',106.71073,10.77927,122],['THẢO ĐIỀN · VÙNG HIỆU CHỈNH',106.7312,10.8037,34],['QUỐC HƯƠNG',106.7322,10.8044,15],['NGUYỄN VĂN HƯỞNG',106.7282,10.8022,15]];
 // M2c — nhãn signature ngoài khu Bắc không tạo (BITEXCO, NHÀ HÁT THÀNH PHỐ, MARINA…); LANDMARK 81 và nhãn khóa vẫn có.
-const placeShown32=place=>{if(!lock32)return true;const p=xyz(place[1],place[2],place[3]);return !lock32.mod.signatureHidden32(p.x,p.z,regionOf);};
+const placeShown32=place=>{if(!lock32)return true;const p=xyz(place[1],place[2],place[3]);return !lock32.mod.signatureHidden32(p.x,p.z,lockRegionOf);};
 const labels=places.filter(placeShown32).map(place=>{const el=document.createElement('div');el.className='label';el.textContent=place[0];$('#labels').append(el);return{el,pos:xyz(place[1],place[2],place[3])};});
 if(lock32)materialStatus.lock32.signature={...materialStatus.lock32.signature,labelsHidden:places.length-labels.length};
 floodAlertLabels=floodAlertPoints.map(point=>{const el=document.createElement('div');el.className='label alert-label';el.textContent=point.name;$('#labels').append(el);const item={el,pos:new THREE.Vector3(point.x,155,point.z),active:false};labels.push(item);return item;});
 // M2a · A2 — 3 nhãn "🔒 Khu vực đang khóa · <tên khu>" ở tâm bbox từng khu khóa; active:true để luôn hiện ngoài lọc khu.
 const lockLabelItems32=lock32?lock32.mod.lockRegionLabels32(REGIONS_31):[];
-lockLabelItems32.forEach(item=>{const el=document.createElement('div');el.className='label lock-label';el.textContent=item.text;$('#labels').append(el);labels.push({el,pos:new THREE.Vector3(item.x,120,item.z),active:true,pinned:true,region:item.id});});
+if(!isSmart32)lockLabelItems32.forEach(item=>{const el=document.createElement('div');el.className='label lock-label';   // M2-DECLUTTER: app smart gộp thông báo khóa khu vào thanh trạng thái, không còn huy hiệu nổi trong cảnh
+el.textContent=item.text;$('#labels').append(el);labels.push({el,pos:new THREE.Vector3(item.x,120,item.z),active:true,pinned:true,region:item.id});});
 if(lock32){lock32.labelItems=lockLabelItems32.map(item=>({id:item.id,text:item.text,x:item.x,z:item.z}));materialStatus.lock32.labels=lock32.labelItems;}
 
 
@@ -1078,12 +1096,12 @@ if(isSmart32&&smartApp){
   }
   // M2a · C6 — sim trong app smart chỉ chạy trong ĐÚNG đa giác khu Bắc (margin 0) ⇒ 0 xe hiển thị ngoài khu Bắc;
   // biên hợp lệ giữ nguyên: sim vẫn sinh/tái sinh xe ở nút trong khu (đo: 0 teleport, 193 respawn tổng).
-  smartMod.lockNorthRegion32(traffic,regionPolygon('bac'));
-  lock32.smartRegion={id:'bac',margin:0};
+  smartMod.lockNorthRegion32(traffic,lock32.mod.squarePolygon32(),{});   // M2-DECLUTTER: sim chỉ chạy trong ô chữ nhật, không còn ngoại lệ cầu vắt ranh
+  lock32.smartRegion={id:'bac',margin:0,square:lock32.mod.squareBbox32()};
   materialStatus.lock32.smartRegion=lock32.smartRegion;
   // M2a · D — số liệu LIVE cho QA: nhà/cây/xe ĐANG VẼ có tâm ngoài khu Bắc (bỏ qua signature theo bất biến F).
   lock32.audit=()=>{
-    const outside=(x,z)=>regionOf(x,z)!=='bac';
+    const outside=(x,z)=>lockRegionOf(x,z)!=='bac';
     const buildingById=new Map();for(const building of renderBuildings)if(!buildingById.has(Number(building.id)))buildingById.set(Number(building.id),building);
     let buildingsShown=0,buildingsOutside=0;
     for(const id of cityChunks.shownIds()){const building=buildingById.get(Number(id));if(!building)continue;buildingsShown++;const x=building.center[0],z=building.center[1];if(outside(x,z)&&!signatureGate.isSignatureBuilding(Number(id)))buildingsOutside++;}
@@ -1094,11 +1112,11 @@ if(isSmart32&&smartApp){
     for(let i=0;i<snapshot.active.length;i++){if(!snapshot.active[i])continue;const x=poses[i*5],z=poses[i*5+2];vehiclesActive++;if(outside(x,z)){if(smartMod.isNorthBridgeException32(traffic.net,traffic.net.lanes.edge[snapshot.lane[i]]))vehiclesOnBridgeOutside++;else vehiclesOutside++;}}
     return {buildingsShown,buildingsOutside,treesShown,treesOutside,vehiclesActive,vehiclesOutside,vehiclesOnBridgeOutside};
   };
-  materialStatus.lock32.audit=lock32.audit;
+  materialStatus.lock32.audit=lock32.audit;materialStatus.lock32.setClip=lock32.setClip;
   // M2c — QA: signature ngoài khu Bắc đang hiển thị phải = 0 (công trình, cầu, module); cầu vắt ranh vẫn hiển thị (> 0).
   lock32.signatureAudit=()=>{
     const shownSignature=cityChunks.shownIds().map(Number).filter(id=>lock32.registry.isSignatureBuilding(id));
-    const outsideShown=shownSignature.filter(id=>{const c=lock32.bldCenter.get(id);return !!c&&lock32.mod.signatureHidden32(c[0],c[1],regionOf);});
+    const outsideShown=shownSignature.filter(id=>{const c=lock32.bldCenter.get(id);return !!c&&lock32.mod.signatureHidden32(c[0],c[1],lockRegionOf);});
     const wayShown=i=>roadNetwork.pieces(i).length>0;
     const shownInScene=object=>{for(let p=object;p;p=p.parent){if(p.visible===false)return false;if(p.isScene)return true;}return false;};
     return {
@@ -1265,7 +1283,7 @@ let lastTime=performance.now(),frameCount=0,fpsTime=lastTime,lastLabel=0;
 const smartFrame=(()=>{let lastInteraction=performance.now(),savePower=false,lastDraw=null;const mark=()=>{lastInteraction=performance.now();};if(isSmart32&&typeof window!=='undefined'&&window.addEventListener){window.addEventListener('pointerdown',mark,{passive:true});window.addEventListener('pointermove',mark,{passive:true});window.addEventListener('keydown',mark,{passive:true});window.addEventListener('wheel',mark,{passive:true});}return{lastInteraction:()=>lastInteraction,setSave:v=>{savePower=!!v;},isSave:()=>savePower,lastDraw:()=>lastDraw,setLastDraw:t=>{lastDraw=t;}};})();
 const overlaps=(a,b,padding=6)=>a.left-padding<b.right&&a.right+padding>b.left&&a.top-padding<b.bottom&&a.bottom+padding>b.top;
 // M2-LOOP: cache vùng che UI + kích thước nhãn; chỉ đo lại khi nội dung nhãn / UI đổi; không đọc layout trong lúc ghi DOM.
-const LABEL_OBSTACLE_SELECTOR='.topbar,.nav-dock,.controls,.flood-lab,.selection,.hud,.ioc-alert-bar,.density-suggest';
+const LABEL_OBSTACLE_SELECTOR='.topbar,.nav-dock,.controls,.flood-lab,.selection,.hud,.ioc-alert-bar,.density-suggest,#smartHud32,.smart-panel-toggle32,.hud-perf-pop32';
 let labelObstacles=[],labelObstaclesDirty=true,labelObstacleObserver=null;
 const markLabelObstaclesDirty=()=>{labelObstaclesDirty=true;};
 function refreshLabelObstacles(){
@@ -1333,6 +1351,7 @@ function updateLabels(){
     if(label._vis!==true){el.style.visibility='visible';el.style.opacity='1';label._vis=true;}
   }
 }
+let firstFrameDrawn32=false;
 function render(now,frameInfo){
   // M2-LOOP: trần FPS (app=smart) do scheduler khung quyết định trước khi gọi render; dt vẽ lấy từ scheduler
   // (kẹp 0,25 s theo city-traffic-31.js). Chế độ cổ điển 31A giữ nguyên công thức dt kẹp 0,05 s.
@@ -1374,6 +1393,7 @@ function render(now,frameInfo){
   frameScheduler.mark('vẽ',()=>{
     if(visualPipeline&&!pipelineFault){try{visualPipeline.render();}catch(error){pipelineFault=true;materialStatus.visualRuntime.pipeline='direct fallback after compile failure';materialStatus.visualRuntime.error=String(error?.message||error);console.warn('City Visual Runtime 30 pipeline failed; switching to direct rendering.',error);renderer.render(scene,camera);}}
     else renderer.render(scene,camera);
+    firstFrameDrawn32=true;
   });
   frameCount++;
   if(now-fpsTime>1000){const fps=Math.round(frameCount*1000/(now-fpsTime));frameCount=0;fpsTime=now;$('#fps').textContent=fps;const triangles=renderer.info?.render?.triangles??0;$('#triangles').textContent=triangles>1e6?`${(triangles/1e6).toFixed(1)}M`:Math.round(triangles/1000)+'K';materialStatus.fps=fps;materialStatus.meshes=sceneMeshCount;materialStatus.triangles=triangles||null;Object.assign(materialStatus.region,{triangles:triangles||null,drawCalls:renderer.info?.render?.drawCalls??null,fps});
@@ -1425,6 +1445,11 @@ if(smartApp){
     smartApp.registerSmartModule32('testLab',smartMod.mountTestLab32(host,{spawnNpc:count=>traffic.spawnTestNpc(count),clearNpcs:()=>traffic.clearTestNpcs(),npcCount:()=>traffic.sim.testNpcCount()}));
   }catch(e){console.warn('testLab32:',e);}
 }
+// M2-DECLUTTER: bố cục gọn app smart (logo trong khối điều hướng, một bảng phải thu gọn được, một thanh trạng thái đáy).
+if(smartApp&&lock32){try{const shellMod=await import('./smart-shell-32.js?v=32a');window.__smartShell32=shellMod.installSmartShell32({root:document,lockedRegions:REGIONS_31.filter(region=>lock32.mod.LOCKED_REGION_IDS_32.includes(region.id))});}catch(e){console.warn('smart-shell32:',e);}}
+// M2-DECLUTTER: tiến độ biên dịch pipeline GPU lần đầu (không có callback tiến độ → đồng hồ + thanh tiến theo ước lượng 20 s Lite / 40 s High).
+const trackCompile32=label=>{const t0=performance.now(),estimate=activeQualityPreset32().id==='lite'?20:40;const tick=()=>{const seconds=(performance.now()-t0)/1000;setProgress(Math.min(99,94+5*(1-Math.exp(-seconds/estimate))),`${label} · ${Math.round(seconds)} s (lần đầu khoảng ${estimate} s)`);};tick();const timer=setInterval(tick,500);return()=>clearInterval(timer);};
+let stopCompileTrack32=isSmart32?trackCompile32('Đang biên dịch pipeline đồ họa'):()=>{};   // chế độ cổ điển giữ màn nạp cũ
 await renderer.compileAsync(scene,camera);
 // Bước H: biên dịch sẵn pipeline cho từng khu (camera Toàn vùng, che sau màn nạp) — đổi khu lần đầu không bị khựng do dựng pipeline.
 {
@@ -1439,6 +1464,8 @@ await renderer.compileAsync(scene,camera);
   cityDensity.previewRegion(original,originalSource);
   materialStatus.region.warmMs=Math.round(performance.now()-started);
 }
+stopCompileTrack32();
 setProgress(100,'Sẵn sàng');
 window.dispatchEvent(new CustomEvent('citylab:renderer-ready',{detail:materialStatus}));
-setTimeout(()=>loading.classList.add('done'),220);
+// M2-DECLUTTER: màn nạp chỉ ẩn khi khung hình đầu tiên đã vẽ (không chỉ khi state==='ready'); dự phòng 10 s để không kẹt màn nạp.
+{const hideLoader=()=>setTimeout(()=>loading.classList.add('done'),220);if(!isSmart32||firstFrameDrawn32)hideLoader();else{const started=performance.now();const wait=()=>{if(firstFrameDrawn32||performance.now()-started>10000)hideLoader();else requestAnimationFrame(wait);};requestAnimationFrame(wait);}}

@@ -1,0 +1,27 @@
+{
+  "task": "M2-DECLUTTER",
+  "role": "code",
+  "branch": "plan12/m2-declutter",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m2-declutter",
+  "baseSha": "2b43ee8c174042d4dfe07cf7c18e67af16d0af0b",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M2-QUALITY", "M2-ASSETS"],
+  "writablePaths": [
+    "outputs/hcmc-poc/webgpu-materials-24.html",
+    "outputs/hcmc-poc/webgpu-materials-24.css",
+    "outputs/hcmc-poc/webgpu-materials-24.js",
+    "outputs/hcmc-poc/smart-app-32.js",
+    "outputs/hcmc-poc/city-lock-32.js",
+    "outputs/hcmc-poc/asset-loader-32.js",
+    "outputs/hcmc-poc/kpi-panel-32.js",
+    "outputs/hcmc-poc/flood-ui-25.js",
+    "outputs/hcmc-poc/scripts/build-bac-assets.mjs",
+    "outputs/hcmc-poc/data/bac/",
+    "outputs/hcmc-poc/test/",
+    "tasks/M2-DECLUTTER/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Ở cả 1280×720, 1366×768 và 1920×1080, bảng bên phải thu gọn được và không che nhãn cảnh quan; ngoài ô vuông khu Bắc chỉ có nền trơn, xe không chạy ra ngoài ô.",
+  "firstCheck": "npm run check"
+}

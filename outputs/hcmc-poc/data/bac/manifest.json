@@ -89,6 +89,19 @@
     1710,
     -920
   ],
+  "square": {
+    "bbox": [
+      -3000,
+      -3200,
+      1720,
+      -900
+    ],
+    "size": [
+      4720,
+      2300
+    ],
+    "note": "Ô chữ nhật căn trục bao khu Bắc (city-lock-32.js NORTH_SQUARE_32); ngoài ô là nền trơn."
+  },
   "grid": {
     "tileM": 1000,
     "origin": [
@@ -112,163 +125,29 @@
     "webgpu-corrections-24.js": "7f2ba39bd8ffff1caa16693b34ba6626b87d06e723ff3e20f41e880ea1f5d429"
   },
   "counts": {
-    "buildings": 23145,
+    "buildings": 25,
+    "ordinaryBuildingsDropped": 28629,
     "anchorBuildings": 14,
-    "buildingTiles": 16,
-    "roads": 4005,
-    "edges": 7878,
-    "nodes": 6279,
-    "water": 27,
-    "green": 62,
-    "streetCrossings": 49,
-    "streetHiddenFootways": 70,
+    "buildingTiles": 1,
+    "roads": 4498,
+    "edges": 8880,
+    "nodes": 7028,
+    "water": 22,
+    "green": 46,
+    "streetCrossings": 65,
+    "streetHiddenFootways": 99,
     "signatureEntries": 47,
-    "bridgeCorrectionBuildings": 31,
+    "bridgeCorrectionBuildings": 0,
     "semanticRecords": 0
   },
   "formatDecision": [
     {
-      "file": "scene/tile-0_0.bin",
-      "count": 624,
-      "jsonBytes": 253150,
-      "binaryBytes": 203916,
-      "jsonParseMs": 2.324,
-      "binaryParseMs": 1.761,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-1_0.bin",
-      "count": 1647,
-      "jsonBytes": 667046,
-      "binaryBytes": 539872,
-      "jsonParseMs": 5.443,
-      "binaryParseMs": 3.618,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-2_0.bin",
-      "count": 1939,
-      "jsonBytes": 792759,
-      "binaryBytes": 643888,
-      "jsonParseMs": 6.684,
-      "binaryParseMs": 3.679,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-3_0.bin",
-      "count": 1849,
-      "jsonBytes": 730667,
-      "binaryBytes": 602116,
-      "jsonParseMs": 5.192,
-      "binaryParseMs": 4.033,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-4_0.bin",
-      "count": 1151,
-      "jsonBytes": 453030,
-      "binaryBytes": 374488,
-      "jsonParseMs": 3.28,
-      "binaryParseMs": 3.217,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-0_1.bin",
-      "count": 1123,
-      "jsonBytes": 442856,
-      "binaryBytes": 358960,
-      "jsonParseMs": 4.237,
-      "binaryParseMs": 2.73,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-1_1.bin",
-      "count": 2344,
-      "jsonBytes": 944296,
-      "binaryBytes": 766500,
-      "jsonParseMs": 8.61,
-      "binaryParseMs": 5.858,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-2_1.bin",
-      "count": 3273,
-      "jsonBytes": 1322608,
-      "binaryBytes": 1074272,
-      "jsonParseMs": 8.36,
-      "binaryParseMs": 7.05,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-3_1.bin",
-      "count": 3350,
-      "jsonBytes": 1305990,
-      "binaryBytes": 1072640,
-      "jsonParseMs": 10.107,
-      "binaryParseMs": 7.167,
-      "chosen": "binary"
-    },
-    {
       "file": "scene/tile-4_1.bin",
-      "count": 2208,
-      "jsonBytes": 809804,
-      "binaryBytes": 656148,
-      "jsonParseMs": 5.884,
-      "binaryParseMs": 4.584,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-5_1.bin",
-      "count": 78,
-      "jsonBytes": 27425,
-      "binaryBytes": 21836,
-      "jsonParseMs": 0.197,
-      "binaryParseMs": 0.176,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-1_2.bin",
-      "count": 2,
-      "jsonBytes": 847,
-      "binaryBytes": 764,
-      "jsonParseMs": 0.014,
-      "binaryParseMs": 0.01,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-2_2.bin",
-      "count": 398,
-      "jsonBytes": 160841,
-      "binaryBytes": 130852,
-      "jsonParseMs": 1.48,
-      "binaryParseMs": 0.835,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-3_2.bin",
-      "count": 2100,
-      "jsonBytes": 808970,
-      "binaryBytes": 662304,
-      "jsonParseMs": 6.14,
-      "binaryParseMs": 3.029,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-4_2.bin",
-      "count": 1033,
-      "jsonBytes": 399829,
-      "binaryBytes": 328260,
-      "jsonParseMs": 3.08,
-      "binaryParseMs": 3.774,
-      "chosen": "binary"
-    },
-    {
-      "file": "scene/tile-5_2.bin",
-      "count": 12,
-      "jsonBytes": 3946,
-      "binaryBytes": 2896,
-      "jsonParseMs": 0.025,
-      "binaryParseMs": 0.015,
+      "count": 11,
+      "jsonBytes": 3966,
+      "binaryBytes": 3100,
+      "jsonParseMs": 0.039,
+      "binaryParseMs": 0.092,
       "chosen": "binary"
     }
   ],
@@ -321,132 +200,6 @@
     "anchors": "scene/anchors.json",
     "buildings": [
       {
-        "file": "scene/tile-0_0.bin",
-        "format": "binary",
-        "tile": [
-          0,
-          0
-        ],
-        "tileIndex": 0,
-        "center": [
-          -3100,
-          -3200
-        ],
-        "count": 624
-      },
-      {
-        "file": "scene/tile-1_0.bin",
-        "format": "binary",
-        "tile": [
-          1,
-          0
-        ],
-        "tileIndex": 1,
-        "center": [
-          -2100,
-          -3200
-        ],
-        "count": 1647
-      },
-      {
-        "file": "scene/tile-2_0.bin",
-        "format": "binary",
-        "tile": [
-          2,
-          0
-        ],
-        "tileIndex": 2,
-        "center": [
-          -1100,
-          -3200
-        ],
-        "count": 1939
-      },
-      {
-        "file": "scene/tile-3_0.bin",
-        "format": "binary",
-        "tile": [
-          3,
-          0
-        ],
-        "tileIndex": 3,
-        "center": [
-          -100,
-          -3200
-        ],
-        "count": 1849
-      },
-      {
-        "file": "scene/tile-4_0.bin",
-        "format": "binary",
-        "tile": [
-          4,
-          0
-        ],
-        "tileIndex": 4,
-        "center": [
-          900,
-          -3200
-        ],
-        "count": 1151
-      },
-      {
-        "file": "scene/tile-0_1.bin",
-        "format": "binary",
-        "tile": [
-          0,
-          1
-        ],
-        "tileIndex": 6,
-        "center": [
-          -3100,
-          -2200
-        ],
-        "count": 1123
-      },
-      {
-        "file": "scene/tile-1_1.bin",
-        "format": "binary",
-        "tile": [
-          1,
-          1
-        ],
-        "tileIndex": 7,
-        "center": [
-          -2100,
-          -2200
-        ],
-        "count": 2344
-      },
-      {
-        "file": "scene/tile-2_1.bin",
-        "format": "binary",
-        "tile": [
-          2,
-          1
-        ],
-        "tileIndex": 8,
-        "center": [
-          -1100,
-          -2200
-        ],
-        "count": 3273
-      },
-      {
-        "file": "scene/tile-3_1.bin",
-        "format": "binary",
-        "tile": [
-          3,
-          1
-        ],
-        "tileIndex": 9,
-        "center": [
-          -100,
-          -2200
-        ],
-        "count": 3350
-      },
-      {
         "file": "scene/tile-4_1.bin",
         "format": "binary",
         "tile": [
@@ -458,91 +211,7 @@
           900,
           -2200
         ],
-        "count": 2208
-      },
-      {
-        "file": "scene/tile-5_1.bin",
-        "format": "binary",
-        "tile": [
-          5,
-          1
-        ],
-        "tileIndex": 11,
-        "center": [
-          1710,
-          -2200
-        ],
-        "count": 78
-      },
-      {
-        "file": "scene/tile-1_2.bin",
-        "format": "binary",
-        "tile": [
-          1,
-          2
-        ],
-        "tileIndex": 13,
-        "center": [
-          -2100,
-          -1200
-        ],
-        "count": 2
-      },
-      {
-        "file": "scene/tile-2_2.bin",
-        "format": "binary",
-        "tile": [
-          2,
-          2
-        ],
-        "tileIndex": 14,
-        "center": [
-          -1100,
-          -1200
-        ],
-        "count": 398
-      },
-      {
-        "file": "scene/tile-3_2.bin",
-        "format": "binary",
-        "tile": [
-          3,
-          2
-        ],
-        "tileIndex": 15,
-        "center": [
-          -100,
-          -1200
-        ],
-        "count": 2100
-      },
-      {
-        "file": "scene/tile-4_2.bin",
-        "format": "binary",
-        "tile": [
-          4,
-          2
-        ],
-        "tileIndex": 16,
-        "center": [
-          900,
-          -1200
-        ],
-        "count": 1033
-      },
-      {
-        "file": "scene/tile-5_2.bin",
-        "format": "binary",
-        "tile": [
-          5,
-          2
-        ],
-        "tileIndex": 17,
-        "center": [
-          1710,
-          -1200
-        ],
-        "count": 12
+        "count": 11
       }
     ],
     "graphMeta": "graph/meta.json",
@@ -554,9 +223,9 @@
           0
         ],
         "tileIndex": 0,
-        "roads": 106,
-        "edges": 179,
-        "nodes": 177
+        "roads": 101,
+        "edges": 173,
+        "nodes": 169
       },
       {
         "file": "graph/tile-1_0.json",
@@ -565,9 +234,9 @@
           0
         ],
         "tileIndex": 1,
-        "roads": 192,
-        "edges": 355,
-        "nodes": 331
+        "roads": 189,
+        "edges": 352,
+        "nodes": 327
       },
       {
         "file": "graph/tile-2_0.json",
@@ -576,9 +245,9 @@
           0
         ],
         "tileIndex": 2,
-        "roads": 218,
-        "edges": 406,
-        "nodes": 360
+        "roads": 217,
+        "edges": 405,
+        "nodes": 359
       },
       {
         "file": "graph/tile-3_0.json",
@@ -587,9 +256,9 @@
           0
         ],
         "tileIndex": 3,
-        "roads": 199,
-        "edges": 328,
-        "nodes": 301
+        "roads": 196,
+        "edges": 325,
+        "nodes": 297
       },
       {
         "file": "graph/tile-4_0.json",
@@ -609,9 +278,9 @@
           0
         ],
         "tileIndex": 5,
-        "roads": 12,
-        "edges": 21,
-        "nodes": 21
+        "roads": 21,
+        "edges": 32,
+        "nodes": 34
       },
       {
         "file": "graph/tile-0_1.json",
@@ -620,9 +289,9 @@
           1
         ],
         "tileIndex": 6,
-        "roads": 289,
-        "edges": 608,
-        "nodes": 519
+        "roads": 282,
+        "edges": 601,
+        "nodes": 510
       },
       {
         "file": "graph/tile-1_1.json",
@@ -675,9 +344,9 @@
           1
         ],
         "tileIndex": 11,
-        "roads": 124,
-        "edges": 247,
-        "nodes": 211
+        "roads": 83,
+        "edges": 179,
+        "nodes": 147
       },
       {
         "file": "graph/tile-0_2.json",
@@ -686,9 +355,9 @@
           2
         ],
         "tileIndex": 12,
-        "roads": 4,
-        "edges": 18,
-        "nodes": 21
+        "roads": 168,
+        "edges": 327,
+        "nodes": 294
       },
       {
         "file": "graph/tile-1_2.json",
@@ -697,9 +366,9 @@
           2
         ],
         "tileIndex": 13,
-        "roads": 93,
-        "edges": 178,
-        "nodes": 153
+        "roads": 362,
+        "edges": 735,
+        "nodes": 581
       },
       {
         "file": "graph/tile-2_2.json",
@@ -708,9 +377,9 @@
           2
         ],
         "tileIndex": 14,
-        "roads": 203,
-        "edges": 395,
-        "nodes": 343
+        "roads": 356,
+        "edges": 696,
+        "nodes": 572
       },
       {
         "file": "graph/tile-3_2.json",
@@ -719,9 +388,9 @@
           2
         ],
         "tileIndex": 15,
-        "roads": 397,
-        "edges": 842,
-        "nodes": 682
+        "roads": 368,
+        "edges": 784,
+        "nodes": 643
       },
       {
         "file": "graph/tile-4_2.json",
@@ -730,9 +399,9 @@
           2
         ],
         "tileIndex": 16,
-        "roads": 386,
-        "edges": 889,
-        "nodes": 671
+        "roads": 384,
+        "edges": 885,
+        "nodes": 666
       },
       {
         "file": "graph/tile-5_2.json",
@@ -741,9 +410,9 @@
           2
         ],
         "tileIndex": 17,
-        "roads": 44,
-        "edges": 115,
-        "nodes": 110
+        "roads": 33,
+        "edges": 89,
+        "nodes": 81
       }
     ],
     "streetFurniture": "layers/street-furniture.json",
@@ -756,162 +425,9 @@
   },
   "files": [
     {
-      "path": "scene/tile-0_0.bin",
-      "bytes": 203916,
-      "sha256": "697cf593e68e6038029fa428a7c570c93765d4b648b21f3b2d71ecb25e56216d",
-      "layer": "buildings",
-      "tile": [
-        0,
-        0
-      ],
-      "tileIndex": 0,
-      "format": "binary",
-      "count": 624,
-      "center": [
-        -3100,
-        -3200
-      ]
-    },
-    {
-      "path": "scene/tile-1_0.bin",
-      "bytes": 539872,
-      "sha256": "96361929c68ff34d7fa4bf135c6591f5a4763002388672e0ad445c77d45de87d",
-      "layer": "buildings",
-      "tile": [
-        1,
-        0
-      ],
-      "tileIndex": 1,
-      "format": "binary",
-      "count": 1647,
-      "center": [
-        -2100,
-        -3200
-      ]
-    },
-    {
-      "path": "scene/tile-2_0.bin",
-      "bytes": 643888,
-      "sha256": "c4f14204d8918bd7431ac5f5d736100e4246997a77adf825725d40085f3dbf1a",
-      "layer": "buildings",
-      "tile": [
-        2,
-        0
-      ],
-      "tileIndex": 2,
-      "format": "binary",
-      "count": 1939,
-      "center": [
-        -1100,
-        -3200
-      ]
-    },
-    {
-      "path": "scene/tile-3_0.bin",
-      "bytes": 602116,
-      "sha256": "e75791360704d8953669bd845433cd1e45a5a294cb803938a45d99207318292b",
-      "layer": "buildings",
-      "tile": [
-        3,
-        0
-      ],
-      "tileIndex": 3,
-      "format": "binary",
-      "count": 1849,
-      "center": [
-        -100,
-        -3200
-      ]
-    },
-    {
-      "path": "scene/tile-4_0.bin",
-      "bytes": 374488,
-      "sha256": "ab62516dfe4ee273413e0dfc99daa94c9ca2ed10f27b5d77864ecd00be34e16e",
-      "layer": "buildings",
-      "tile": [
-        4,
-        0
-      ],
-      "tileIndex": 4,
-      "format": "binary",
-      "count": 1151,
-      "center": [
-        900,
-        -3200
-      ]
-    },
-    {
-      "path": "scene/tile-0_1.bin",
-      "bytes": 358960,
-      "sha256": "c0297326aa73afd029217bda3c7ee05740a6418eff726350a29142692b38b793",
-      "layer": "buildings",
-      "tile": [
-        0,
-        1
-      ],
-      "tileIndex": 6,
-      "format": "binary",
-      "count": 1123,
-      "center": [
-        -3100,
-        -2200
-      ]
-    },
-    {
-      "path": "scene/tile-1_1.bin",
-      "bytes": 766500,
-      "sha256": "1d3216f7b7d4bab73e5362018ce92b5725ba2d45285fe933abf3e659235fcb3a",
-      "layer": "buildings",
-      "tile": [
-        1,
-        1
-      ],
-      "tileIndex": 7,
-      "format": "binary",
-      "count": 2344,
-      "center": [
-        -2100,
-        -2200
-      ]
-    },
-    {
-      "path": "scene/tile-2_1.bin",
-      "bytes": 1074272,
-      "sha256": "102758678f34ed5600456572b84a2e683b7df2b48f47343bfbe1f834600e04fd",
-      "layer": "buildings",
-      "tile": [
-        2,
-        1
-      ],
-      "tileIndex": 8,
-      "format": "binary",
-      "count": 3273,
-      "center": [
-        -1100,
-        -2200
-      ]
-    },
-    {
-      "path": "scene/tile-3_1.bin",
-      "bytes": 1072640,
-      "sha256": "a128ae589d7bcc8c2f4a840772bf4305544170abf1a97b5fc768883e9b6cdd4f",
-      "layer": "buildings",
-      "tile": [
-        3,
-        1
-      ],
-      "tileIndex": 9,
-      "format": "binary",
-      "count": 3350,
-      "center": [
-        -100,
-        -2200
-      ]
-    },
-    {
       "path": "scene/tile-4_1.bin",
-      "bytes": 656148,
-      "sha256": "42a8c6f4c17e97d012164b749ded5fd42bea4eb18f49cdcc3bf67809adec4a1c",
+      "bytes": 3100,
+      "sha256": "d9bb903f166e5820c4478f939ae829f2ac52799e9338bb54b9351515de949ede",
       "layer": "buildings",
       "tile": [
         4,
@@ -919,118 +435,16 @@
       ],
       "tileIndex": 10,
       "format": "binary",
-      "count": 2208,
+      "count": 11,
       "center": [
         900,
         -2200
-      ]
-    },
-    {
-      "path": "scene/tile-5_1.bin",
-      "bytes": 21836,
-      "sha256": "52d4eaf37755f3522d1af654536432b2481c7bc2a87a566dd9c816adfa58a90c",
-      "layer": "buildings",
-      "tile": [
-        5,
-        1
-      ],
-      "tileIndex": 11,
-      "format": "binary",
-      "count": 78,
-      "center": [
-        1710,
-        -2200
-      ]
-    },
-    {
-      "path": "scene/tile-1_2.bin",
-      "bytes": 764,
-      "sha256": "d58ad8cf3ff71478d524b1bafbe23535ef0a227c1f6c00b6167ac326e2354145",
-      "layer": "buildings",
-      "tile": [
-        1,
-        2
-      ],
-      "tileIndex": 13,
-      "format": "binary",
-      "count": 2,
-      "center": [
-        -2100,
-        -1200
-      ]
-    },
-    {
-      "path": "scene/tile-2_2.bin",
-      "bytes": 130852,
-      "sha256": "e22752627bae73ebb730607837261d7993decdad388e6f965a73687ebd64f095",
-      "layer": "buildings",
-      "tile": [
-        2,
-        2
-      ],
-      "tileIndex": 14,
-      "format": "binary",
-      "count": 398,
-      "center": [
-        -1100,
-        -1200
-      ]
-    },
-    {
-      "path": "scene/tile-3_2.bin",
-      "bytes": 662304,
-      "sha256": "c81629608a7a280d2de4a398e9ef76fe9193bcffd34f207ea340a6dbb609a890",
-      "layer": "buildings",
-      "tile": [
-        3,
-        2
-      ],
-      "tileIndex": 15,
-      "format": "binary",
-      "count": 2100,
-      "center": [
-        -100,
-        -1200
-      ]
-    },
-    {
-      "path": "scene/tile-4_2.bin",
-      "bytes": 328260,
-      "sha256": "9efa90b4aac5cbe1bf5d13cc4d4225e72bb80b80ade3cdb5748adca39856a64a",
-      "layer": "buildings",
-      "tile": [
-        4,
-        2
-      ],
-      "tileIndex": 16,
-      "format": "binary",
-      "count": 1033,
-      "center": [
-        900,
-        -1200
-      ]
-    },
-    {
-      "path": "scene/tile-5_2.bin",
-      "bytes": 2896,
-      "sha256": "10e7dea952713999e7c1f4a8eb0a0a20c715225508ac63caa6188cceab146eef",
-      "layer": "buildings",
-      "tile": [
-        5,
-        2
-      ],
-      "tileIndex": 17,
-      "format": "binary",
-      "count": 12,
-      "center": [
-        1710,
-        -1200
       ]
     },
     {
       "path": "scene/meta.json",
-      "bytes": 53022,
-      "sha256": "6cdb0bbe5824d628dfc532941e0c2aa1097fba4b101555d6ddb74cd267de096a",
+      "bytes": 45205,
+      "sha256": "039e3096d34da07fa9bf93e8905f2e9ca96e607e9947161d264f6366d436317c",
       "format": "json",
       "layer": "scene-meta"
     },
@@ -1044,8 +458,8 @@
     },
     {
       "path": "graph/tile-0_0.json",
-      "bytes": 114972,
-      "sha256": "abc8d91570925e41dd497b8a57a36bc039bce8dbdd2fc94762637224d2367b26",
+      "bytes": 110623,
+      "sha256": "a368b4f7a8563f4804fad6a7630fc823b67245b59f9186f03b7a13b1902f63cf",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1056,8 +470,8 @@
     },
     {
       "path": "graph/tile-1_0.json",
-      "bytes": 222065,
-      "sha256": "699cb54c51d837ba1bd875630dbbb2648fe1a5573a03883cc9b32bdaf3a87719",
+      "bytes": 219556,
+      "sha256": "a466859435f83914d820c1e29d3e3c40fbf7615b06d4bf1514b257c2fd58e9d6",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1068,8 +482,8 @@
     },
     {
       "path": "graph/tile-2_0.json",
-      "bytes": 255564,
-      "sha256": "59d6bcdec0346b31b550ca9abfadafef93bc6311acfe681f56014dde22b5d70f",
+      "bytes": 254768,
+      "sha256": "e60f8d91333af775b608d763eede94167053b5fbf82db927a00f3e09def2ea1c",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1080,8 +494,8 @@
     },
     {
       "path": "graph/tile-3_0.json",
-      "bytes": 217776,
-      "sha256": "fe3811e62296858259880e87b40a15befeec4b646c764a261a9496c1b603f12d",
+      "bytes": 215254,
+      "sha256": "d3eff0ce458ee48150880fe9791e3988cba5c73b2081da6006fe9b6a4d618ffc",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1093,7 +507,7 @@
     {
       "path": "graph/tile-4_0.json",
       "bytes": 82836,
-      "sha256": "9a11652176722b313e9732ed86b2bf6f4695fa5bfdf59f53d108133fef6de650",
+      "sha256": "54decbef7d232e9045501015bd240152843c86a8d77733bbed5aeac118e673b7",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1104,8 +518,8 @@
     },
     {
       "path": "graph/tile-5_0.json",
-      "bytes": 12928,
-      "sha256": "285daba60f07fbfd90e7ee563d4023d48eaaa78504c95302cd56fb2e55b123ab",
+      "bytes": 21235,
+      "sha256": "5370df7e6f2b3ff9778add7c6cc49d4ae49d83221b4c6193bf9e124e08590622",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1116,8 +530,8 @@
     },
     {
       "path": "graph/tile-0_1.json",
-      "bytes": 356425,
-      "sha256": "658bc9e81a37a5523d27b7e42bc127c73281fbc0f550f581c6ab3ff987a2b589",
+      "bytes": 350699,
+      "sha256": "df3bb590e97eb267bea04d3deba5eb0999c28bf27f1009a31af2e40186d3ddf0",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1129,7 +543,7 @@
     {
       "path": "graph/tile-1_1.json",
       "bytes": 645177,
-      "sha256": "da6a056c2994641bcd43c06f89829100bde31b7cc115318da9792230513bbdc0",
+      "sha256": "1fe182b55dd2c32e7d2f4ef282294e7e45ec79fc465b913e3e5603eeaff8ed04",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1141,7 +555,7 @@
     {
       "path": "graph/tile-2_1.json",
       "bytes": 427083,
-      "sha256": "d8b9f6b3bd57690b4f54f2ac7e3d1195a8d035693c0f7b77ef492a020115450f",
+      "sha256": "ce77fc6d8af991daefd6984825b270e57956f32a42fe8880bb1521726aed1d5e",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1153,7 +567,7 @@
     {
       "path": "graph/tile-3_1.json",
       "bytes": 488211,
-      "sha256": "4d703c1eb812061e3c265bfaf46cbd13e886990e19eb681c7a0d9a5f39227fd6",
+      "sha256": "124d0bc64ad00b7236c11c9332b31f0fbeda803afce2234c333d3f3cf2417c05",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1165,7 +579,7 @@
     {
       "path": "graph/tile-4_1.json",
       "bytes": 394346,
-      "sha256": "b4a678d2b5e164417f4b69abd21b56fc4d7d62be5e53f4edb8b1263a39df95ae",
+      "sha256": "ee9d23ea8dc16349c45052b8819a56e16b5d39e9736ea3da25d774c96e52f262",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1176,8 +590,8 @@
     },
     {
       "path": "graph/tile-5_1.json",
-      "bytes": 163355,
-      "sha256": "57da00ca6ad0d9e1d53743a5f3c619a8c2faf2ae4b447c99c3a3498b0cc1106e",
+      "bytes": 116662,
+      "sha256": "02efe7091105f96dc272bd6b35c03d8debd85b9691fb95e319e7482a1b6628fe",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1188,8 +602,8 @@
     },
     {
       "path": "graph/tile-0_2.json",
-      "bytes": 9296,
-      "sha256": "1cf146df4b0a9cc1d36daa475c5944e724c53a1ca2dcf7f695a5615e9942fe74",
+      "bytes": 200394,
+      "sha256": "cf06a0a47b0f5ffd105174e6db202f422f44ac2ec537a8e5736c6b3503c80488",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1200,8 +614,8 @@
     },
     {
       "path": "graph/tile-1_2.json",
-      "bytes": 114372,
-      "sha256": "f6994dee394ef8b4cdc163fbe79ad1d905d26da8251a7ccf7358b585b33b0cdc",
+      "bytes": 431778,
+      "sha256": "aa73b2242945363f81e2dac991001029ef9b50b3e49a54c9bbdeac610d6c1fb6",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1212,8 +626,8 @@
     },
     {
       "path": "graph/tile-2_2.json",
-      "bytes": 247452,
-      "sha256": "b2fb7c17020e56319f74cec1206008d9490007bda211da88bb9fdb6bf4eabfdf",
+      "bytes": 422020,
+      "sha256": "392d595524eab1fdb5c5c30c1a2f0c20eee30603418043558885f3ed81229f9e",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1224,8 +638,8 @@
     },
     {
       "path": "graph/tile-3_2.json",
-      "bytes": 512791,
-      "sha256": "6ce7fcf537046a5e89268c3064550e970fcdba08d5cb833fc8de7903823adf12",
+      "bytes": 476321,
+      "sha256": "adeacc05217fc624d6094cf83077ed1ea74d8c6715a7fb01fe6602d7238889c1",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1236,8 +650,8 @@
     },
     {
       "path": "graph/tile-4_2.json",
-      "bytes": 520422,
-      "sha256": "e1b75e22eae10d198a362de5324b3be8fb11599c7bd88a663802f08237264819",
+      "bytes": 518166,
+      "sha256": "a346e4814e5598c67c609b6d85ed8d8b3728a69ba6c0cc95eaaa8fd6895dd618",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1248,8 +662,8 @@
     },
     {
       "path": "graph/tile-5_2.json",
-      "bytes": 68913,
-      "sha256": "311c7b3c2e5ec5d62620d85fb21b0ad07878e40a23764ac14e588284af439e73",
+      "bytes": 54099,
+      "sha256": "1684917a9075e9dda40fb734e0be2cbc25f3700d9a9af53fbe3ee9ef75f26c22",
       "format": "json",
       "layer": "graph",
       "tile": [
@@ -1260,29 +674,29 @@
     },
     {
       "path": "graph/meta.json",
-      "bytes": 47669,
-      "sha256": "990429d49c43fc363ab6df04a636a03c5179929b33584724189d4f1f49cfe74f",
+      "bytes": 46081,
+      "sha256": "0ca23b102e24513b54de1df1d42fc4061db563bd5086c606590d8c042cf9153f",
       "format": "json",
       "layer": "graph-meta"
     },
     {
       "path": "layers/street-furniture.json",
-      "bytes": 18979,
-      "sha256": "5a7b3d55f6a83335fefa34bd90e6f60cc9a52a2207aeaa62cf555e43cdae5263",
+      "bytes": 25665,
+      "sha256": "50f52b796b164bee68c166b3c818e1f19cd8678fcedfb7708238737121ecb8d2",
       "format": "json",
       "layer": "street-furniture"
     },
     {
       "path": "layers/signature-registry.json",
-      "bytes": 17955,
-      "sha256": "aec2893733b72d7928b0c960dfa796ec99eb5875551d634c3453553831b56904",
+      "bytes": 17872,
+      "sha256": "f4afab1b2a254510c162b607687f165e894064ac67c0bd30701e12211a32cf6e",
       "format": "json",
       "layer": "signature-registry"
     },
     {
       "path": "layers/bridge-corrections.json",
-      "bytes": 11465,
-      "sha256": "2d538819d62864487d1862b9ef362a528c206fceae9203fdc30805452404a024",
+      "bytes": 3431,
+      "sha256": "927582c6c7c073e55aac0d9ddc13050598d2367da84fda038d69d6bc6732e769",
       "format": "json",
       "layer": "bridge-corrections"
     },
@@ -1375,5 +789,5 @@
       "sourceBytes": 20132
     }
   ],
-  "totalBytes": 14303508
+  "totalBytes": 7431304
 }
