@@ -552,7 +552,8 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
         return snapshot.docs.map(item => item.data() as Record<string, unknown>);
       };
       const [totalAmountRaw, dueAmountRaw, paidAmountRaw, pointsRaw, speedDocs, unverifiedDocs] = await Promise.all([
-        sumField([], 'penalty.vnd_min'),
+        // Tổng tiền chỉ tính vi phạm còn hiệu lực (pointsDeducted), khớp sumFineAmounts của shared/rules.
+        pointStatuses.length ? sumField([where('status', 'in', pointStatuses)], 'penalty.vnd_min') : Promise.resolve(0),
         dueStatuses.length ? sumField([where('status', 'in', dueStatuses)], 'penalty.vnd_min') : Promise.resolve(0),
         sumField([where('status', '==', 'paid')], 'penalty.vnd_min'),
         pointStatuses.length
@@ -577,7 +578,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
         const storedAmount = asNumber(penalty.vnd_min, 0);
         const sharedAmount = fineAmountOf(violation);
         const status = String(doc.status ?? '');
-        totalDelta += sharedAmount - storedAmount;
+        if (pointsStateIds.has(status)) totalDelta += sharedAmount - storedAmount;
         if (isDue(violation)) dueDelta += sharedAmount - storedAmount;
         if (status === 'paid') paidDelta += sharedAmount - storedAmount;
         const storedPoints = pointsStateIds.has(status) ? asNumber(penalty.license_deduction_points, 0) : 0;
