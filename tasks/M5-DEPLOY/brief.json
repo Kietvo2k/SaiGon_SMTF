@@ -1,0 +1,23 @@
+{
+  "task": "M5-DEPLOY",
+  "role": "code",
+  "branch": "plan12/m5-deploy",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m5-deploy",
+  "baseSha": "ee2b4a2f1a682179172fad197546bef7f9998ed6",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M5-DEPLOY"],
+  "writablePaths": [
+    "vercel.json",
+    ".env.example",
+    ".firebaserc.example",
+    "firebase/",
+    "docs/RUNBOOK-DEPLOY.md",
+    "scripts/release/",
+    "README.md",
+    "tasks/M5-DEPLOY/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Tệp 3D ngoài allowlist public-manifest.json (research/, data/tiles-18, plates.json) không được lọt vào gói build; CSP chỉ cho origin của mình cùng Firebase (kể cả wss://*.firebaseio.com cho RTDB), domain lạ trong bundle hoặc private_key của service account làm preflight đỏ.",
+  "firstCheck": "node scripts/release/preflight.mjs --skip-check"
+}

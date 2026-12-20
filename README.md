@@ -1,95 +1,61 @@
-# SaiGon SMTF · Smart Traffic khu Bắc
+# SaiGon SMTF · Mô phỏng giao thông khu Bắc TP.HCM
 
-Mô phỏng giao thông khu Bắc TP.HCM: cảnh 3D, đèn tín hiệu, camera, phát hiện vi phạm, web cán bộ và tra cứu cho người dân. Dữ liệu xe/biển số/perception là dữ liệu mô phỏng; nền thành phố được tận dụng từ City Lab TP.HCM.
+Mô phỏng giao thông khu Bắc: cảnh 3D (`outputs/hcmc-poc`), SPA 2D cho người dân, cán bộ và quản trị (`outputs/smart-traffic/web`), Vercel Function cho thao tác cần quyền (`api/`, `server/`) và dữ liệu Firebase (Firestore, Realtime Database, Auth). Dữ liệu xe, biển số và nhận diện là dữ liệu mô phỏng.
 
-## Bản public cho giám khảo
+## Kiến trúc
 
-Bản `public-demo-v1` đang ở mốc bàn giao đặc tả và kiểm thử cho đội triển khai. Đích là một landing page Vercel với ba trải nghiệm cùng origin và tài nguyên cảnh Bắc từ Cloudflare Pages. [Đặc tả](docs/agent/PUBLIC-DEMO-SPEC.md) · Hai prompt bàn giao (lưu trong tag archive/docs-2026-12) · [Cách nghiệm thu](docs/qa-public-demo.md)
+- **Một nguồn dữ liệu chung:** `shared/catalog` chứa nút giao, camera, mã vi phạm, mức phạt, điểm GPLX, vai trò, chuỗi giao diện; codegen sinh TS/JS cho web và 3D.
+- **Luật nghiệp vụ một lần:** `shared/rules` (máy trạng thái vi phạm, tính phạt, điểm GPLX, biển số) dùng chung cho Function, web và 3D.
+- **Đồng bộ:** `shared/transport` (`TrafficTransport`) có hai adapter: Firebase (mặc định) và bộ nhớ cho test.
+- **Dữ liệu:** Firestore lưu hồ sơ có vòng đời (vi phạm, thanh toán, khiếu nại, hồ sơ, cán bộ, sự kiện, phiên public); Realtime Database lưu trạng thái sống (`live/*`, `commands/*`, `station/lease`); Firebase Auth giữ vai trò trong custom claims, chỉ Function được đặt.
+- **Vercel Function:** một handler `fetch` ở `api/index.ts` định tuyến `server/`, nhận `/api/(.*)` qua rewrite; Vercel Cron dọn phiên hằng ngày.
+- **3D:** three.js r186 WebGPU/WebGL2, preset Lite/High; giữ hash hồi quy 31A `c05ce91e` (sim 300 bước, không tham số).
 
-Để tiếp tục triển khai, bắt đầu từ `AGENTS.md` và [bàn giao hiện hành](docs/agent/HANDOFF.md). Hai prompt điều phối đi từ một mốc Git chung. Chọn prompt UI hoặc lõi (lưu trong tag archive/docs-2026-12)
+Chi tiết: [AGENTS.md](AGENTS.md) (quy tắc cho mọi agent), [PLAN-2026-12](docs/agent/PLAN-2026-12.md), [đặc tả](docs/agent/PUBLIC-DEMO-SPEC.md), [kiến trúc](docs/architecture.md), [bàn giao](docs/agent/HANDOFF.md).
 
-## Khởi động nhanh bằng Docker
+## Chạy cục bộ
 
-Cần Docker đang chạy và Docker Compose v2. Tại thư mục gốc:
-
-```sh
-docker compose build backend
-docker compose build web
-docker compose up -d --wait
-```
-
-Hoặc Windows chạy `start-smart.cmd`; Linux/macOS/Git Bash chạy `sh start-smart.sh`.
-
-| Màn hình | Địa chỉ |
-|---|---|
-| Trang chọn | [127.0.0.1:8088](http://127.0.0.1:8088/) |
-| Mô phỏng 3D | [Mở Smart Traffic](http://127.0.0.1:8088/hcmc-poc/) |
-| Cán bộ | [Trung tâm điều hành](http://127.0.0.1:8088/index-officer.html) |
-| Người dân | [Tra cứu biển số](http://127.0.0.1:8088/index-citizen.html) |
-
-**Mở một tab 3D để trạm sinh dữ liệu và ảnh camera.** Docker chạy API và phục vụ web. Cảnh 3D dùng GPU của trình duyệt máy người dùng. Cổng công dân tra cứu không cần tài khoản. Tài khoản mẫu dành cho bản Docker được ghi trong [runbook cục bộ](docs/runbook.md#chạy-bằng-docker).
-
-**Chế độ tự động (demo):** vi phạm mới được xác nhận và báo về ngay, không cần bấm duyệt; khoảng **1%** tự sinh khiếu nại mở để thử quy trình xử lý. Tắt bằng `SMART_AUTO_VIOLATIONS=0`, đổi tỷ lệ bằng `SMART_AUTO_COMPLAINT_PCT` (mặc định `1`).
-
-Dừng bằng `docker compose down`, `stop-smart.cmd` hoặc `sh stop-smart.sh`. SQLite, khóa phiên và ảnh được giữ trong volume; không thêm `-v` nếu cần giữ dữ liệu.
-
-## Chạy cục bộ để phát triển
-
-Cần Node 22.12+ và Python 3.11; scripts tạo và dùng môi trường `outputs/smart-traffic/backend/.venv311`, giữ nguyên các môi trường Python khác.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File outputs/smart-traffic/run-smart.ps1
-```
+Cần Node 22.12+ và Firebase CLI (`npm install -g firebase-tools`). Mọi dev và test dùng **Firebase Emulator** với project `demo-smtf`; không ghi vào project Firebase thật.
 
 ```sh
-bash outputs/smart-traffic/run-smart.sh
-```
-
-Bản chạy cục bộ dùng cổng 8821 cho 3D, 8900 cho API, 5173 cho hai web. Cách dừng, điều kiện môi trường và chẩn đoán lỗi: [hướng dẫn vận hành](docs/runbook.md).
-
-## Đọc mã và bảo trì
-
-1. [Bản đồ kiến trúc và luồng dữ liệu](docs/architecture.md): bắt đầu ở đâu, module nào làm gì, dữ liệu đi qua đâu.
-2. [Vận hành, dữ liệu và sao lưu](docs/runbook.md): Docker/cục bộ, khởi động/dừng, health, backup/restore, lỗi thường gặp.
-3. [Phạm vi giữ/gỡ và quy tắc bảo trì](docs/maintenance.md): mã đang chạy, phần lịch sử, tệp đã gỡ và cách phục hồi.
-4. [Hợp đồng UI và lõi public](docs/agent/CONTRACT-PUBLIC-DEMO.md), [bàn giao hiện tại](docs/agent/HANDOFF.md).
-5. Báo cáo kiểm thử Browser trước khi sửa và yêu cầu UX/nghiệp vụ (lưu trong tag archive/docs-2026-12).
-6. Kết quả triển khai và kiểm thử sau sửa (lưu trong tag archive/docs-2026-12).
-
-## Kiểm tra khi thay đổi
-
-```sh
-cd outputs/smart-traffic/web
 npm ci
-npm run typecheck
-npm test
-npm run build
+npm run dev          # emulator + seed + API dev cổng 8900 + web Vite cổng 5173
 ```
 
-Backend Windows, tại gốc repo:
+Hoặc chạy từng phần:
 
-```powershell
-py -3.11 -m venv outputs/smart-traffic/backend/.venv311
-outputs/smart-traffic/backend/.venv311/Scripts/python.exe -m pip install -r outputs/smart-traffic/backend/requirements.txt
-outputs/smart-traffic/backend/.venv311/Scripts/python.exe -m pytest outputs/smart-traffic/backend/tests -q -p no:cacheprovider
-```
+| Lệnh | Việc |
+|---|---|
+| `npm run emu` | Dựng Firebase Emulator (Auth 9099, Firestore 8180, RTDB 9000) |
+| `npm run emu:seed` | Nạp catalog và dữ liệu mẫu vào emulator |
+| `npm run emu:test` | Test Security Rules và seed trên emulator |
+| `npm run test:functions` | Test Vercel Function trên emulator |
+| `npm run dev:api` | Chỉ API dev (cổng 8900), dùng cùng handler với `api/` |
+| `npm run check` | `check:docs` + `test:shared` + cổng `node scripts/hardtest/run.mjs --profile ci` |
 
-Nếu đã chạy script cục bộ thì bỏ bước tạo môi trường. Script chạy app chỉ cài dependency runtime; bước cài `requirements.txt` bổ sung pytest/httpx cho kiểm thử. Linux/macOS dùng `python3.11 -m venv` và `.venv311/bin/python` tương ứng.
+Biến môi trường mẫu: [`.env.example`](.env.example). Web đọc `VITE_*`; Function đọc biến server (service account JSON trong một biến, không có tệp khoá). Bản public mặc định tắt adapter Nhóm B; xem [docs/INTEGRATION.md](docs/INTEGRATION.md) để nối adapter.
 
-Từ thư mục gốc, chạy `node scripts/hardtest/run.mjs --profile ci` để kiểm các bộ hiện hành và trình chạy. Profile `release` cần các suite sản phẩm, manifest và bằng chứng browser trên đúng commit. [Quy tắc test và bàn giao](docs/agent/RULES.md) · [Runbook public](docs/deploy-public.md)
+## Phát hành (Vercel Hobby + Firebase Spark)
 
-Các test Node và kiểm thử Browser theo phần thay đổi được liệt kê trong [bảo trì](docs/maintenance.md). Thay đổi UI cần kiểm cảnh vẽ và thao tác trực tiếp trên trình duyệt.
+Bản public là một gói tĩnh ≤ 80 MB trên Vercel (build từ GitHub), một Function `api/` cùng origin, và Firebase gói Spark. Chủ repo tự chạy theo [RUNBOOK-DEPLOY](docs/RUNBOOK-DEPLOY.md).
 
-## Giới hạn còn mở
+- `node scripts/release/build-public.mjs`: build web, gom đúng tệp trong allowlist `public-manifest.json` ra `dist/public-demo`, ghi `work/smtf-agent/release/release-manifest.json`.
+- `node scripts/release/preflight.mjs`: kiểm `vercel.json`, `.env.example`, ngân sách 80 MB (qua `scripts/perf/asset-budget.mjs`), khoá bí mật trong bundle, domain ngoài allowlist (chỉ origin mình + Firebase), test Rules trên emulator và `npm run check` (`--skip-check` để bỏ qua bước cuối).
+- `node scripts/release/bootstrap-firebase.mjs`: nạp catalog và tạo admin đầu tiên cho project thật (có `--dry-run`).
 
-Kịch bản xe khẩn cấp có cứu thương, xe chỉ huy cứu hỏa và cảnh sát: xe thật trong pool, ưu tiên tại nút sắp tới, các hướng xung đột dừng nhường; vẫn giữ khoảng cách và vàng/đỏ chung. Chọn loại xe ở 3D hoặc tài khoản chỉ huy `commander1` (cùng mật khẩu seed). Dừng tự động sau hai nút hoặc 240 giây sim. Khi không có slot phù hợp, HUD báo lỗi để thử lại; xe có thể chờ hàng xe hoặc ghi đè của cán bộ. Chưa có điều xe tới địa chỉ/xe thang cứu hỏa lớn/còi âm thanh.
+## Thư mục
 
-Đèn thích ứng chưa đạt tiêu chí A1 trên mọi seed. FPS GPU thật, tải dài hạn và bố trí từng đầu đèn phải được nghiệm thu riêng; không dùng FPS headless làm kết luận.
-
-Đọc backlog UX/nghiệp vụ (lưu trong tag archive/docs-2026-12) để phân biệt lỗi đã kiểm chứng, yêu cầu mới và phần chưa khảo sát. Mô hình công trình là gần đúng, không dùng làm dữ liệu đo đạc hoặc điều hướng kỹ thuật.
+| Đường dẫn | Nội dung |
+|---|---|
+| `outputs/hcmc-poc/` | Cảnh 3D khu Bắc, dữ liệu khu Bắc, test sim |
+| `outputs/smart-traffic/web/` | SPA React + Vite + TypeScript |
+| `api/`, `server/` | Vercel Function và các route xử lý |
+| `shared/` | `catalog`, `rules`, `transport`, `ports`, fixture |
+| `firebase/` | Security Rules, index, seed emulator, cấu hình deploy |
+| `scripts/` | `agent`, `hardtest`, `release`, `perf`, `dev`, `model` |
+| `docs/` | Kế hoạch, quy tắc, đặc tả, runbook |
+| `tasks/<ID>/` | Brief, brief JSON và trạng thái từng lát việc |
 
 ## Dữ liệu và giấy phép
 
-Nguồn gồm OpenStreetMap, Overture, EOX/Copernicus, Google Open Buildings, Three.js, Earcut, Poly Haven. Giữ giấy phép và thông tin nguồn khi đóng gói; xem [GIT-DATA-PACKAGING.md](GIT-DATA-PACKAGING.md). Tài liệu/nghiên cứu City Lab cũ được giữ để truy nguyên, không phải hướng dẫn khởi động Smart Traffic hiện tại.
-
-Cập nhật đèn: Smart HUD có **Vận hành / Đèn & dự báo / Thử nghiệm**. Tab đèn cho xem từng giao lộ, trạng thái, hàng chờ, phân bổ xanh/dải pha dự kiến 60 giây và bật khung bao xe. Tab thử nghiệm thêm 1/10/50 NPC hoặc dọn riêng. Hướng dẫn chi tiết ở [runbook](docs/runbook.md#xem-đèn-phân-bổ-pha-và-thử-npc).
+Nguồn gồm OpenStreetMap, Overture, EOX/Copernicus, Google Open Buildings, Three.js, Earcut, Poly Haven. Giữ giấy phép và ghi công nguồn khi đóng gói; xem [GIT-DATA-PACKAGING.md](GIT-DATA-PACKAGING.md). Repository không chứa khoá bí mật; không commit `.env`, `.firebaserc`, service account hay dữ liệu runtime.

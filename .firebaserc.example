@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "demo-smtf"
+    "default": "demo-smtf",
+    "production": "<firebase-project-id>"
   }
 }
