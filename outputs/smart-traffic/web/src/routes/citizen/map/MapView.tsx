@@ -10,6 +10,9 @@ import { routeEdgeIds, type RoutePlan } from '@/shared/map/routing';
 import type { JunctionView, LonLat, SegmentDensity } from '@/shared/map/types';
 
 const NORTH_SCENE_BBOX = [-3007, -3207, 2249, -358] as const;
+const NORTH_BOUNDS = sceneBboxToLonLatBounds(NORTH_SCENE_BBOX);
+/** Khung hẹp hơn mức này (px) dùng fit kiểu "lấp khung" thay vì "vừa khung". */
+const NARROW_FRAME_PX = 640;
 const EMPTY_FC = { type: 'FeatureCollection' as const, features: [] };
 
 // Các nút HX nằm sát nhau quanh Hàng Xanh; lệch nhãn từng nút để không đè và bấm được ở mức thu phóng tổng quan.
@@ -37,6 +40,30 @@ const HEAT_COLOR_EXPR = [
   0.8,
   HEAT_COLORS_32[4]
 ];
+
+/**
+ * Đưa camera về khu Bắc. Khung rộng: vừa cả vùng (có lề). Khung hẹp (điện thoại dọc): vùng dữ liệu rộng gấp đôi cao nên
+ * fit "vừa khung" chừa dải trống trên dưới; thay vào đó phóng tới khi vùng lấp kín khung và khoá kéo trong vùng, không lộ nền trống.
+ */
+export function fitNorthBounds(map: MapLibreMap, container: HTMLElement): void {
+  const width = container.clientWidth;
+  const height = container.clientHeight;
+  if (width <= 0 || height <= 0) return;
+  if (width >= NARROW_FRAME_PX) {
+    map.setMaxBounds(null);
+    map.fitBounds(NORTH_BOUNDS, { padding: 16, animate: false });
+    return;
+  }
+  map.setMaxBounds(null);
+  const contain = map.cameraForBounds(NORTH_BOUNDS, { padding: 0 });
+  if (!contain || contain.zoom === undefined) return;
+  map.jumpTo({ center: contain.center, zoom: contain.zoom });
+  const sw = map.project(NORTH_BOUNDS[0]);
+  const ne = map.project(NORTH_BOUNDS[1]);
+  const scale = Math.max(width / Math.abs(ne.x - sw.x), height / Math.abs(sw.y - ne.y));
+  map.jumpTo({ center: contain.center, zoom: contain.zoom + Math.log2(Math.max(1, scale)) });
+  map.setMaxBounds(NORTH_BOUNDS);
+}
 
 export interface MapViewProps {
   baseUrl: string;
@@ -169,13 +196,22 @@ export function MapView({
               }
             ]
           },
-          bounds: sceneBboxToLonLatBounds(NORTH_SCENE_BBOX),
+          bounds: NORTH_BOUNDS,
           fitBoundsOptions: { padding: 16 },
           attributionControl: false,
           dragRotate: false,
           pitchWithRotate: false
         });
         mapRef.current = map;
+        // Khung hẹp: fit lại cho tới khi người dùng tự kéo/thu phóng; đổi cỡ khung (xoay máy) cũng fit lại.
+        let userMoved = false;
+        fitNorthBounds(map, container);
+        map.on('movestart', event => {
+          if (event.originalEvent) userMoved = true;
+        });
+        map.on('resize', () => {
+          if (!userMoved) fitNorthBounds(map, container);
+        });
         markerModuleRef.current = { Marker: maplibregl.Marker };
         map.on('load', () => {
           if (!cancelled) setReady(true);
@@ -291,7 +327,7 @@ export function MapView({
   return (
     <div
       ref={containerRef}
-      className="h-full min-h-[320px] w-full"
+      className="h-full min-h-[240px] w-full"
       role="application"
       aria-label="Bản đồ nhiệt giao thông khu Bắc"
       data-testid="map-canvas"
