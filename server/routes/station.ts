@@ -15,16 +15,16 @@ import {
   liveSummariesOf,
 } from '../lib/events.ts';
 import type { EventEntry } from '../lib/events.ts';
+import { ensureLiveSummary, syncLiveAfterCommit } from '../lib/live.ts';
 import {
-  applyLiveSummaryDelta,
-  ensureLiveSummary,
-  publishLiveEvents,
-} from '../lib/live.ts';
-import { liveSummaryDelta, mergeLiveSummaryDeltas } from '../../shared/transport/live.ts';
+  STATION_VIOLATION_ID_PATTERN,
+  liveSummaryDelta,
+  mergeLiveSummaryDeltas,
+} from '../../shared/transport/live.ts';
 import type { LiveSummaryDelta } from '../../shared/transport/live.ts';
 
 export const STATION_EVENTS_MAX_BATCH = 20;
-const ID_PATTERN = /^[A-Za-z0-9_-]{1,120}$/;
+const ID_PATTERN = STATION_VIOLATION_ID_PATTERN;
 const VIOLATION_ALLOWED_KEYS = [
   'id', 'violation_code', 'plate', 'plate_format', 'vehicle_class', 'vehicle_color',
   'vehicle_id', 'cycle_id', 'owner_name', 'owner_phone', 'is_scenario_plate',
@@ -44,14 +44,34 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     ? value as Record<string, unknown> : null;
 }
 
-function sanitizeViolation(raw: Record<string, unknown>, now: string): Record<string, unknown> {
-  const id = requireString(raw.id, 'violation.id', { max: 120, pattern: ID_PATTERN });
-  const violationCode = requireString(raw.violation_code ?? raw.code, 'violation.violation_code', { max: 32 });
-  const plate = requireString(raw.plate, 'violation.plate', { max: 24 });
-  const vehicleClass = requireString(raw.vehicle_class, 'violation.vehicle_class', { max: 32 });
-  const occurredAt = requireString(raw.occurred_at, 'violation.occurred_at', { max: 40 });
-  const nodeId = requireString(raw.node_id, 'violation.node_id', { max: 32 });
-  const cameraId = requireString(raw.camera_id, 'violation.camera_id', { max: 32 });
+// Lỗi kiểm tra bản ghi luôn kèm detail.index + detail.field để trạm chỉ bỏ đúng bản ghi hỏng (M1-LIVE-FIX).
+function recordError(index: number, field: string, message: string): HttpError {
+  const text = `Bản ghi ${index}: ${message}`;
+  return new HttpError(422, 'VALIDATION', text, { index, field, message: text });
+}
+
+function fieldString(
+  index: number,
+  value: unknown,
+  field: string,
+  options: Parameters<typeof requireString>[2],
+): string {
+  try {
+    return requireString(value, field, options);
+  } catch (error) {
+    if (error instanceof HttpError) throw recordError(index, field, error.message);
+    throw error;
+  }
+}
+
+function sanitizeViolation(raw: Record<string, unknown>, now: string, index: number): Record<string, unknown> {
+  const id = fieldString(index, raw.id, 'violation.id', { max: 120, pattern: ID_PATTERN });
+  const violationCode = fieldString(index, raw.violation_code ?? raw.code, 'violation.violation_code', { max: 32 });
+  const plate = fieldString(index, raw.plate, 'violation.plate', { max: 24 });
+  const vehicleClass = fieldString(index, raw.vehicle_class, 'violation.vehicle_class', { max: 32 });
+  const occurredAt = fieldString(index, raw.occurred_at, 'violation.occurred_at', { max: 40 });
+  const nodeId = fieldString(index, raw.node_id, 'violation.node_id', { max: 32 });
+  const cameraId = fieldString(index, raw.camera_id, 'violation.camera_id', { max: 32 });
 
   const picked: Record<string, unknown> = {};
   for (const key of VIOLATION_ALLOWED_KEYS) {
@@ -80,15 +100,15 @@ function sanitizeViolation(raw: Record<string, unknown>, now: string): Record<st
 
 function parseItem(raw: unknown, now: string, index: number): StationEventItem {
   const item = asRecord(raw);
-  if (!item) throw new HttpError(422, 'VALIDATION', `Bản ghi ${index} phải là đối tượng JSON`);
+  if (!item) throw recordError(index, 'events', 'phải là đối tượng JSON');
   const violationRaw = asRecord(item.violation) ?? (item.id !== undefined ? item : null);
-  if (!violationRaw) throw new HttpError(422, 'VALIDATION', `Bản ghi ${index} thiếu violation`);
+  if (!violationRaw) throw recordError(index, 'violation', 'thiếu violation');
   const type = item.type === undefined
     ? 'violation.created'
-    : requireString(item.type, `events[${index}].type`, { max: 64 });
+    : fieldString(index, item.type, `events[${index}].type`, { max: 64 });
   const at = item.at === undefined
     ? now
-    : requireString(item.at, `events[${index}].at`, { max: 40 });
+    : fieldString(index, item.at, `events[${index}].at`, { max: 40 });
   const payload = item.payload !== undefined && item.payload !== null
     ? item.payload
     : {
@@ -97,7 +117,7 @@ function parseItem(raw: unknown, now: string, index: number): StationEventItem {
       plate: violationRaw.plate ?? null,
     };
   return {
-    violation: sanitizeViolation(violationRaw, now),
+    violation: sanitizeViolation(violationRaw, now, index),
     type,
     at,
     payload,
@@ -192,8 +212,12 @@ export async function postStationEvents(request: Request): Promise<Response> {
 
   const lastSeq = outcome.created.length ? outcome.created[outcome.created.length - 1].seq : null;
   if (outcome.created.length && outcome.entries.length) {
-    await publishLiveEvents(rtdb, liveSummariesOf(outcome.entries));
-    await applyLiveSummaryDelta(rtdb, outcome.delta, lastSeq, now);
+    await syncLiveAfterCommit(rtdb, {
+      items: liveSummariesOf(outcome.entries),
+      delta: outcome.delta,
+      lastSeq,
+      now,
+    });
   }
 
   return json(200, {

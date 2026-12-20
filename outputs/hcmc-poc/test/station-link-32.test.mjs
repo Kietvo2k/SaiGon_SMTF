@@ -97,7 +97,7 @@ test('body events: đủ trường bắt buộc, id tất định, không gửi 
   for (const field of ['id', 'violation_code', 'plate', 'vehicle_class', 'occurred_at', 'node_id', 'camera_id']) {
     assert.ok(body[field] !== undefined && body[field] !== null && body[field] !== '', `thiếu trường bắt buộc ${field}`);
   }
-  assert.match(body.id, /^[A-Za-z0-9_-]{1,120}$/);
+  assert.match(body.id, /^VIO-[A-Za-z0-9_-]{6,80}$/);
   assert.equal(body.occurred_at, '2026-12-20T08:00:00.000Z');
   for (const money of ['fine_vnd', 'points', 'penalty', 'amount_vnd', 'penalty_vnd']) {
     assert.equal(body[money], undefined, `không được gửi trường tiền ${money}`);
@@ -108,9 +108,10 @@ test('body events: đủ trường bắt buộc, id tất định, không gửi 
   // Gửi lại cùng vi phạm → cùng id (idempotent); khác vi phạm → id khác.
   assert.equal(toViolationBody32(violationRec(7), { now: () => 0 }).id, body.id);
   assert.notEqual(toViolationBody32(violationRec(8)).id, body.id);
-  assert.equal(violationIdOf32({ id: 'VP-001' }), 'VP-001');
-  // Giữ id hợp lệ đã cấp.
-  assert.equal(toViolationBody32(violationRec(7, { id: 'VP-2026-0001' })).id, 'VP-2026-0001');
+  // Id không khớp mẫu VIO-... bị thay bằng id sinh cục bộ; id hợp lệ VIO-... được giữ.
+  assert.match(violationIdOf32({ id: 'VP-001' }), /^VIO-[A-Za-z0-9_-]{6,80}$/);
+  assert.notEqual(violationIdOf32({ id: 'VP-001' }), 'VP-001');
+  assert.equal(toViolationBody32(violationRec(7, { id: 'VIO-VP-2026-0001' })).id, 'VIO-VP-2026-0001');
   const wrapped = buildStationEventsBody32([
     { kind: 'violation', key: 'k', body: toViolationBody32(violationRec(1)) },
     { kind: 'violation', key: 'k2', body: toViolationBody32(violationRec(2)) },
@@ -118,6 +119,33 @@ test('body events: đủ trường bắt buộc, id tất định, không gửi 
   assert.equal(wrapped.events.length, 2);
   assert.ok(wrapped.events[0].violation && wrapped.events[1].violation);
   assert.equal(toViolationBody32(violationRec(3)).cycle_id, 103);
+});
+
+test('id vi phạm: hai vi phạm cùng xe, cùng nút, khác thời điểm sim cho hai id khác nhau; khác phiên trạm cũng khác', () => {
+  const a = toViolationBody32(violationRec(1, { sim: { t_sim: 10 } }));
+  const sameAgain = toViolationBody32(violationRec(1, { sim: { t_sim: 10 } }));
+  const b = toViolationBody32(violationRec(1, { sim: { t_sim: 11 } }));
+  const c = toViolationBody32(violationRec(1, { sim: { step: 20 } }));
+  assert.match(a.id, /^VIO-[A-Za-z0-9_-]{6,80}$/);
+  assert.equal(a.id, sameAgain.id, 'cùng bản ghi, cùng thời điểm sim → cùng id để server dedup');
+  assert.notEqual(a.id, b.id, 'cùng xe/nút nhưng khác thời điểm sim → khác id');
+  assert.notEqual(b.id, c.id);
+  // Bộ đếm phiên trạm nằm trong khoá băm: khác sessionId cho id khác.
+  assert.notEqual(
+    violationIdOf32(violationRec(1, { sim: { t_sim: 10 } }), { sessionId: 1 }),
+    violationIdOf32(violationRec(1, { sim: { t_sim: 10 } }), { sessionId: 2 }),
+  );
+  const client = createStationClient32({
+    transport: null, mode: 'offline', pagehideTarget: null, log: () => {},
+  });
+  const first = client.sendViolation(violationRec(1, { sim: { t_sim: 10 } }));
+  const second = client.sendViolation(violationRec(1, { sim: { t_sim: 10 + 1 } }));
+  assert.equal(first.duplicate, false);
+  assert.equal(second.duplicate, false, 'khác thời điểm sim là vi phạm khác, không bị dedup');
+  assert.notEqual(first.id, second.id);
+  const repeat = client.sendViolation(violationRec(1, { sim: { t_sim: 10 } }));
+  assert.equal(repeat.duplicate, true, 'gửi lại đúng bản ghi vẫn bị bỏ trùng');
+  client.stop();
 });
 
 test('200: đánh dấu đã gửi theo items và skipped; queue rỗng, không dead-letter', async () => {
@@ -211,8 +239,9 @@ test('422: bản ghi lỗi vào dead-letter kèm lý do, không thử lại; lô
       calls += 1;
       const events = input.body.events;
       if (calls === 1) {
-        const error = new Error(`Bản ghi ${events.findIndex(e => e.violation.vehicle_id === 'V-000002')} thiếu violation.camera_id`);
+        const error = new Error('Thiếu violation.camera_id');
         error.status = 422; error.code = 'VALIDATION';
+        error.detail = { index: events.findIndex(e => e.violation.vehicle_id === 'V-000002'), field: 'violation.camera_id', message: 'Bản ghi 1: Thiếu violation.camera_id' };
         throw error;
       }
       return { ok: true, created: events.length, skipped: [], items: events.map((e, i) => ({ id: e.violation.id, seq: i + 1 })) };
@@ -228,7 +257,7 @@ test('422: bản ghi lỗi vào dead-letter kèm lý do, không thử lại; lô
   assert.equal(dead[0].status, 422);
   assert.equal(dead[0].code, 'VALIDATION');
   assert.equal(dead[0].violation.id, bad.id);
-  assert.match(dead[0].reason, /Bản ghi/);
+  assert.match(dead[0].reason, /camera_id/);
   assert.equal(client.deadLetterCount(), 1);
   assert.equal(client.stats().violationsSent, 1);
   assert.equal(await client.pendingCount(), 0);
@@ -236,7 +265,7 @@ test('422: bản ghi lỗi vào dead-letter kèm lý do, không thử lại; lô
   // Bản ghi lỗi một mình cũng vào dead-letter và không lặp vô hạn.
   const before = fake.state.requests.length;
   const onlyBad = createStationClient32({
-    transport: makeFakeTransport({ clock, request: async () => { const e = new Error('Bản ghi 0 thiếu violation.plate'); e.status = 422; e.code = 'VALIDATION'; throw e; } }).transport,
+    transport: makeFakeTransport({ clock, request: async () => { const e = new Error('Thiếu violation.plate'); e.status = 422; e.code = 'VALIDATION'; e.detail = { index: 0, field: 'violation.plate' }; throw e; } }).transport,
     mode: 'online', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, pagehideTarget: null, log: () => {},
   });
   onlyBad.start();
@@ -355,11 +384,11 @@ test('createBatchQueue32: kết quả {deferred} giữ lô không tính lỗi; {
 test('offline request handler nhận body events và trả items để trạm đánh dấu đã gửi', async () => {
   const got = [];
   const handler = createOfflineRequestHandler32({ onBatch: body => got.push(body) });
-  const res = await handler({ method: 'POST', path: '/api/station/events', body: { events: [{ violation: { id: 'ST-abc' } }] } });
+  const res = await handler({ method: 'POST', path: '/api/station/events', body: { events: [{ violation: { id: 'VIO-abc123' } }] } });
   assert.equal(res.ok, true);
   assert.equal(res.offline, true);
   assert.equal(got.length, 1);
   assert.equal(got[0].events.length, 1);
-  assert.equal(res.items[0].id, 'ST-abc');
+  assert.equal(res.items[0].id, 'VIO-abc123');
   await assert.rejects(() => handler({ method: 'GET', path: '/api/khac' }));
 });

@@ -388,3 +388,79 @@ test('QUOTA-01: 30 phút trạm sinh 200 vi phạm theo lô + 20 người xem + 
     }
   }
 });
+
+test('QUOTA-01 người xem ẩn danh: 0 lượt đọc Firestore kể cả cold path (summary thiếu gọi GET /api/live); 5 và 20 người xem cùng số đọc', { skip: SKIP_REASON }, async () => {
+  const apiFetch = async (url, init = {}) => {
+    const request = new Request(String(url), {
+      method: init.method || 'GET',
+      headers: init.headers || {},
+      ...(init.body !== undefined ? { body: init.body } : {}),
+    });
+    return handler.fetch(request);
+  };
+  // Cold path: bỏ live/summary để buộc nhánh thiếu summary.
+  await adminRtdb.ref('live/summary').remove();
+  const coldMetrics = createMetrics();
+  const coldOpsBefore = firestoreOps.reads;
+  const cold = createFirebaseTransport({
+    ...BASE,
+    credentials: { anonymous: true },
+    storage: makeStorage(),
+    metrics: coldMetrics,
+    apiBaseUrl: 'http://127.0.0.1:8940',
+    fetch: apiFetch,
+    appName: 'quota-anon-cold',
+  });
+  try {
+    const snap = await cold.snapshot();
+    assert.ok(snap, 'snapshot ẩn danh cold path trả về snapshot');
+    assert.equal(coldMetrics.firestoreReads, 0, 'ẩn danh cold path không đọc Firestore');
+    assert.equal(firestoreOps.reads - coldOpsBefore, 0, 'Function GET /api/live không đọc Firestore');
+    assert.ok(coldMetrics.rtdbReads >= 1, 'cold path vẫn đọc live/summary RTDB');
+  } finally {
+    cold.dispose();
+  }
+
+  // Có live/summary: 5 và 20 người xem ẩn danh cho cùng số lượt đọc Firestore (0).
+  await adminRtdb.ref('live/summary').set({
+    byStatus: { needs_review: 0, confirmed: 0, notified: 0, paid: 0, appealed: 0, upheld: 0, cancelled: 0, dismissed: 0 },
+    totalAmount: 0, dueAmount: 0, paidAmount: 0, licensePointsUsed: 0, last_seq: 0,
+    updated_at: '2026-12-20T00:00:00.000Z',
+  });
+  async function measureViewers(count) {
+    const metrics = createMetrics();
+    const opsBefore = firestoreOps.reads;
+    const viewers = [];
+    try {
+      for (let index = 0; index < count; index += 1) {
+        const transport = createFirebaseTransport({
+          ...BASE,
+          credentials: { anonymous: true },
+          storage: makeStorage(),
+          metrics,
+          apiBaseUrl: 'http://127.0.0.1:8940',
+          fetch: apiFetch,
+          appName: `quota-anon-viewer-${count}-${index}`,
+        });
+        viewers.push(transport);
+        const snap = await transport.snapshot();
+        assert.equal(typeof snap.last_seq, 'number');
+      }
+      const stops = viewers.map(transport => transport.subscribe(() => {}, { sinceSeq: 0 }));
+      await wait(80);
+      for (const stop of stops) {
+        try { stop(); } catch { /* bỏ qua */ }
+      }
+      return metrics.firestoreReads + (firestoreOps.reads - opsBefore);
+    } finally {
+      for (const transport of viewers) {
+        try { transport.dispose(); } catch { /* bỏ qua */ }
+      }
+    }
+  }
+  const readsWith5 = await measureViewers(5);
+  const readsWith20 = await measureViewers(20);
+  assert.equal(readsWith5, 0, '5 người xem ẩn danh không đọc Firestore');
+  assert.equal(readsWith20, 0, '20 người xem ẩn danh không đọc Firestore');
+  assert.equal(readsWith5, readsWith20, 'số lượt đọc Firestore không đổi theo số người xem');
+});

@@ -188,7 +188,7 @@ beforeEach(async () => {
   await seedFirestore(BASE_FIRESTORE);
 });
 
-test('công dân không đổi được status của vi phạm; chỉ trạm tạo được needs_review', async () => {
+test('công dân không đổi được status của vi phạm; trạm không ghi thẳng violations được (mọi vi phạm qua Function)', async () => {
   const citizenDb = citizen().firestore();
   await assertFails(updateDoc(doc(citizenDb, 'violations', 'VIO-1'), { status: 'paid' }));
 
@@ -198,6 +198,7 @@ test('công dân không đổi được status của vi phạm; chỉ trạm t�
   const adminDb = testEnv.authenticatedContext('admin1', { role: 'admin' }).firestore();
   await assertFails(deleteDoc(doc(adminDb, 'violations', 'VIO-1')));
 
+  // M1-LIVE-FIX: trạm không còn quyền tạo vi phạm trực tiếp; Function (Admin SDK) ghi qua POST /api/station/events.
   const stationDb = station('station-3d').firestore();
   const newViolation = {
     id: 'VIO-3',
@@ -212,11 +213,10 @@ test('công dân không đổi được status của vi phạm; chỉ trạm t�
     fine_vnd: 18000000,
     points: 4,
   };
-  await assertSucceeds(setDoc(doc(stationDb, 'violations', 'VIO-3'), newViolation));
-  const { fine_vnd: _fineVnd, points: _points, ...withoutAmounts } = newViolation;
-  await assertFails(setDoc(doc(stationDb, 'violations', 'VIO-3B'), { ...withoutAmounts, id: 'VIO-3B' }));
+  await assertFails(setDoc(doc(stationDb, 'violations', 'VIO-3'), newViolation));
   await assertFails(setDoc(doc(stationDb, 'violations', 'VIO-4'), { ...newViolation, id: 'VIO-4', status: 'confirmed' }));
   await assertFails(setDoc(doc(citizenDb, 'violations', 'VIO-5'), { ...newViolation, id: 'VIO-5' }));
+  await assertFails(updateDoc(doc(stationDb, 'violations', 'VIO-1'), { status: 'needs_review' }));
 });
 
 test('công dân chỉ đọc được vi phạm thuộc biển đã liên kết', async () => {

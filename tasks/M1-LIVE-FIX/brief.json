@@ -1,0 +1,43 @@
+{
+  "task": "M1-LIVE-FIX",
+  "role": "code",
+  "branch": "plan12/m1-live-fix",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-live-fix",
+  "baseSha": "a61b30a2ae2c4f1d6ccc90e7b28e95df7c12dd03",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-TRANSPORT", "M1-FUNCTIONS"],
+  "writablePaths": [
+    "server/",
+    "api/",
+    "shared/transport/",
+    "firebase/firestore.rules",
+    "firebase/database.rules.json",
+    "firebase/test/",
+    "shared/test/transport-firebase.test.mjs",
+    "shared/test/transport-index.test.mjs",
+    "shared/test/transport-live.test.mjs",
+    "shared/test/transport-memory.test.mjs",
+    "shared/test/transport-quota.test.mjs",
+    "server/test/",
+    "outputs/hcmc-poc/station-client-32.js",
+    "outputs/hcmc-poc/transport-bridge-32.js",
+    "outputs/hcmc-poc/test/station-budget-32.test.mjs",
+    "outputs/hcmc-poc/test/station-bundle-drift-32.test.mjs",
+    "outputs/hcmc-poc/test/station-client-32.test.mjs",
+    "outputs/hcmc-poc/test/station-link-32.test.mjs",
+    "outputs/hcmc-poc/test/station-queue-32-batch.test.mjs",
+    "outputs/hcmc-poc/test/station-queue-32.test.mjs",
+    "outputs/hcmc-poc/test/station-url-32.test.mjs",
+    "outputs/hcmc-poc/vendor/transport-v2-32.js",
+    "firebase.livefix-test.json",
+    "tasks/M1-LIVE-FIX/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M1-LIVE-FIX/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "GET /api/live và live/events không lộ uid/biển số/tên/SĐT; 422 trả detail.index của đúng bản ghi hỏng và client chỉ đưa bản ghi đó vào dead-letter; người xem ẩn danh không phát sinh lượt đọc Firestore kể cả khi live/summary thiếu.",
+  "firstCheck": "npm run test:shared"
+}

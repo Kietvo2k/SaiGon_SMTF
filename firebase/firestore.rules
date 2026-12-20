@@ -56,30 +56,6 @@ service cloud.firestore {
         && (!('status' in data) || smallString(data.status, 32));
     }
 
-    function validViolationCreate(d) {
-      return d.keys().hasOnly([
-          'id', 'violation_code', 'status', 'plate', 'plate_format', 'vehicle_class',
-          'vehicle_color', 'vehicle_id', 'cycle_id', 'owner_name', 'owner_phone',
-          'is_scenario_plate', 'occurred_at', 'node_id', 'node_osm_id', 'node_label',
-          'camera_id', 'confidence', 'penalty', 'sim', 'created_at', 'updated_at',
-          'fine_vnd', 'points', 'excess_kmh', 'signal', 'seq'
-        ])
-        && d.keys().hasAll([
-          'id', 'violation_code', 'status', 'plate', 'vehicle_class',
-          'occurred_at', 'node_id', 'camera_id', 'created_at', 'fine_vnd', 'points'
-        ])
-        && d.fine_vnd is number && d.fine_vnd >= 0
-        && d.points is number && d.points >= 0
-        && (!('seq' in d) || (d.seq is int && d.seq > 0))
-        && d.status == 'needs_review'
-        && smallString(d.id, 80)
-        && smallString(d.plate, 24)
-        && smallString(d.violation_code, 32)
-        && smallString(d.node_id, 32)
-        && smallString(d.camera_id, 32)
-        && smallString(d.occurred_at, 40);
-    }
-
     function validEventCreate(d) {
       return d.keys().hasOnly(['seq', 'type', 'at', 'actor', 'role', 'target_type', 'target_id', 'payload'])
         && d.keys().hasAll(['seq', 'type', 'at', 'actor', 'role'])
@@ -116,13 +92,12 @@ service cloud.firestore {
     // ---------- violations ----------
     // Đọc: cán bộ (officer/commander/admin) đọc tất cả; công dân chỉ đọc vi phạm
     // thuộc biển đã liên kết trong hồ sơ của chính mình.
-    // Ghi: trạm (role station) chỉ tạo mới ở trạng thái needs_review; không client nào
-    // sửa/xoá được (chuyển trạng thái do Function thực hiện).
+    // Ghi: mọi vi phạm đi qua Function (POST /api/station/events, Admin SDK bỏ qua rules);
+    // không client nào kể cả trạm được tạo/sửa/xoá trực tiếp (M1-LIVE-FIX).
     match /violations/{id} {
       allow read: if isStaff()
         || (hasRole('citizen') && resource.data.plate in linkedPlatesOf(request.auth.uid));
-      allow create: if hasRole('station') && validViolationCreate(request.resource.data);
-      allow update, delete: if false;
+      allow write: if false;
     }
 
     // ---------- payments ----------

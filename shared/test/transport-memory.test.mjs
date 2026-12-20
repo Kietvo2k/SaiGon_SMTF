@@ -142,6 +142,45 @@ test('subscribe nhận theo seq, không lặp, resync sau mất kết nối và 
   transport.dispose();
 });
 
+test('sự kiện đến lệch thứ tự (seq 6 trước 5): giữ đệm, phát theo thứ tự, không mất và không lặp', async () => {
+  const transport = createMemoryTransport({ resyncDelayMs: 120 });
+  const seen = [];
+  const stop = transport.subscribe(message => seen.push(message.seq), { sinceSeq: 4 });
+  transport.emit('violation.notified', { id: 'V6' }, { seq: 6 });
+  await wait(30);
+  assert.deepEqual(seen, [], 'chưa phát seq 6 khi còn thiếu seq 5');
+  transport.emit('violation.notified', { id: 'V5' }, { seq: 5 });
+  await wait(30);
+  assert.deepEqual(seen, [5, 6], 'phát đúng thứ tự 5 rồi 6, không lặp');
+  // Khoảng trống không bao giờ tới: sau tối đa resyncDelayMs thì bỏ khoảng trống, phát tiếp phần sau.
+  transport.emit('violation.notified', { id: 'V8' }, { seq: 8 });
+  await wait(30);
+  assert.deepEqual(seen, [5, 6]);
+  await wait(160);
+  assert.deepEqual(seen, [5, 6, 8]);
+  stop();
+  transport.dispose();
+});
+
+test('snapshot bộ nhớ có seq nhỏ hơn mốc đã lưu không coi là reset', async () => {
+  const storage = makeStorage();
+  const transport = createMemoryTransport({
+    storage, storageKey: 'smtf:mem:no-reset', events: [{ seq: 3, event: 'violation.notified' }],
+  });
+  const snap = await transport.snapshot();
+  assert.equal(snap.last_seq, 3);
+  assert.equal(storage.getItem('smtf:mem:no-reset'), '3');
+  // Nguồn trả về seq nhỏ hơn: giữ mốc đã lưu, không tua con trỏ về sau.
+  const lower = createMemoryTransport({
+    storage, storageKey: 'smtf:mem:no-reset', snapshot: { last_seq: 0 },
+  });
+  const lowerSnap = await lower.snapshot();
+  assert.equal(lowerSnap.last_seq, 0);
+  assert.equal(storage.getItem('smtf:mem:no-reset'), '3');
+  lower.dispose();
+  transport.dispose();
+});
+
 test('bộ lọc topic chỉ phát sự kiện khớp nhưng vẫn tiến con trỏ seq', async () => {
   const transport = createMemoryTransport();
   const seen = [];

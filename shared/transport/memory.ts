@@ -72,6 +72,8 @@ export interface MemoryTransportOptions {
   onLeaseLost?: (event: { reason_code: string; holder: string }) => void;
   lite?: boolean;
   livePollMs?: number;
+  /** Thời gian chờ tối đa khi thiếu seq trước khi bỏ khoảng trống và phát phần đã đệm; mặc định 2000 ms. */
+  resyncDelayMs?: number;
 }
 
 export interface MemoryTransport extends TrafficTransport {
@@ -102,6 +104,8 @@ interface MemorySubscriber {
   pollTimer: ReturnType<typeof setInterval> | null;
   pollInFlight: boolean;
   pollNow: (() => void) | null;
+  buffer: Map<number, EventEnvelope>;
+  gapTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface MemoryCommandRecord extends Record<string, unknown> {
@@ -209,6 +213,7 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
   let disposed = false;
   const liteMode = options.lite === true;
   const livePollMs = options.livePollMs ?? LIVE_POLL_MS;
+  const resyncDelayMs = options.resyncDelayMs ?? 2000;
 
   const subscribers = new Set<MemorySubscriber>();
   const commands = new Map<string, MemoryCommandRecord>();
@@ -225,8 +230,18 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     return events.length ? events[events.length - 1].seq : 0;
   }
 
+  function clearGapTimer(sub: MemorySubscriber): void {
+    if (sub.gapTimer) {
+      clearTimeout(sub.gapTimer);
+      sub.gapTimer = null;
+    }
+  }
+
   function deliverEnvelope(sub: MemorySubscriber, envelope: EventEnvelope): void {
-    if (sub.closed || envelope.seq <= sub.cursor) return;
+    if (sub.closed) return;
+    sub.buffer.delete(envelope.seq);
+    for (const seq of [...sub.buffer.keys()]) if (seq <= sub.cursor) sub.buffer.delete(seq);
+    if (envelope.seq <= sub.cursor) return;
     sub.cursor = envelope.seq;
     if (lastSeq === null || envelope.seq > lastSeq) persistSeq(envelope.seq);
     if (!topicMatches(envelope.event, sub.topic, envelope.data)) return;
@@ -239,12 +254,52 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     }
   }
 
+  function drainMemoryBuffer(sub: MemorySubscriber): void {
+    if (sub.closed) return;
+    for (;;) {
+      const next = sub.buffer.get(sub.cursor + 1);
+      if (!next) break;
+      sub.buffer.delete(next.seq);
+      deliverEnvelope(sub, next);
+    }
+    for (const seq of [...sub.buffer.keys()]) if (seq <= sub.cursor) sub.buffer.delete(seq);
+    if (sub.buffer.size === 0) clearGapTimer(sub);
+  }
+
+  // Sự kiện realtime lệch thứ tự: đệm tới khi sự kiện thiếu tới, tối đa resyncDelayMs rồi bỏ khoảng trống.
+  function queueEnvelope(sub: MemorySubscriber, envelope: EventEnvelope): void {
+    if (sub.closed || envelope.seq <= sub.cursor) return;
+    if (envelope.seq === sub.cursor + 1) {
+      deliverEnvelope(sub, envelope);
+      drainMemoryBuffer(sub);
+      return;
+    }
+    if (!sub.buffer.has(envelope.seq)) sub.buffer.set(envelope.seq, envelope);
+    if (sub.gapTimer) return;
+    sub.gapTimer = setTimeout(() => {
+      sub.gapTimer = null;
+      if (sub.closed || disposed || !sub.buffer.size) return;
+      const minPending = Math.min(...sub.buffer.keys());
+      if (minPending > sub.cursor + 1) {
+        sub.cursor = minPending - 1;
+        if (lastSeq === null || sub.cursor > lastSeq) persistSeq(sub.cursor);
+      }
+      drainMemoryBuffer(sub);
+    }, resyncDelayMs);
+    if (typeof (sub.gapTimer as { unref?: () => void }).unref === 'function') {
+      (sub.gapTimer as { unref: () => void }).unref();
+    }
+  }
+
   function envelopeFromLive(item: LiveEventSummary): EventEnvelope {
     return {
       event: item.type,
       t: item.at,
       seq: item.seq,
-      data: { id: item.id, seq: item.seq, type: item.type, code: item.code, node: item.node, at: item.at },
+      data: {
+        ...(item.id !== undefined ? { id: item.id } : {}),
+        seq: item.seq, type: item.type, code: item.code, node: item.node, at: item.at,
+      },
     };
   }
 
@@ -343,7 +398,7 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
       }
       for (const envelope of events) {
         if (sub.closed) return;
-        deliverEnvelope(sub, envelope);
+        queueEnvelope(sub, envelope);
       }
     });
   }
@@ -381,12 +436,16 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
       pollTimer: null,
       pollInFlight: false,
       pollNow: null,
+      buffer: new Map(),
+      gapTimer: null,
     };
     subscribers.add(sub);
     scheduleDelivery(sub);
     return () => {
       if (sub.closed) return;
       sub.closed = true;
+      clearGapTimer(sub);
+      sub.buffer.clear();
       stopPolling(sub);
       subscribers.delete(sub);
     };
@@ -436,16 +495,10 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     const aborted = abortError(snapshotOptions.signal);
     if (aborted) throw aborted;
     const maxSeq = Math.max(maxEventSeq(), 0);
-    const previous = lastSeq ?? readStoredSeq(storage, storageKey);
-    const reset = previous !== null && previous > maxSeq && maxSeq > 0;
-    persistSeq(maxSeq);
-    if (reset) {
-      for (const sub of subscribers) {
-        if (sub.closed) continue;
-        sub.cursor = maxSeq;
-        scheduleDelivery(sub);
-      }
-    }
+    const stored = readStoredSeq(storage, storageKey);
+    const previous = lastSeq === null ? stored : (stored === null ? lastSeq : Math.max(lastSeq, stored));
+    // Chỉ tiến con trỏ seq; nguồn trả seq nhỏ hơn mốc đã lưu không bị coi là reset (M1-LIVE-FIX).
+    if (previous === null || maxSeq >= previous) persistSeq(maxSeq);
     return {
       snapshot_version: baseSnapshot.snapshot_version ?? TRANSPORT_SNAPSHOT_VERSION,
       revision,
@@ -830,6 +883,8 @@ export function createMemoryTransport(options: MemoryTransportOptions = {}): Mem
     disposed = true;
     for (const sub of subscribers) {
       sub.closed = true;
+      clearGapTimer(sub);
+      sub.buffer.clear();
       stopPolling(sub);
     }
     subscribers.clear();

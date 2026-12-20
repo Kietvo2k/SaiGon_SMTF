@@ -274,6 +274,9 @@ interface EventSubscriber {
   pollInFlight: boolean;
   pollNow: (() => void) | null;
   holdsConnection: boolean;
+  /** Đệm sự kiện đến lệch thứ tự (seq > con trỏ + 1), phát theo seq tăng dần. */
+  buffer: Map<number, LiveEventSummary>;
+  gapTimer: ReturnType<typeof setTimeout> | null;
 }
 
 function toEnvelope(data: Record<string, unknown>, seq: number): EventEnvelope {
@@ -361,7 +364,7 @@ function toLiveEnvelope(item: LiveEventSummary): EventEnvelope {
     t: item.at,
     seq: item.seq,
     data: {
-      id: item.id,
+      ...(item.id !== undefined ? { id: item.id } : {}),
       seq: item.seq,
       type: item.type,
       code: item.code,
@@ -837,18 +840,17 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     return { status: 'missing', id: null, last_seen_at: null, lease: null };
   }
 
+  // Chỉ tiến con trỏ seq; snapshot có maxSeq nhỏ hơn mốc đã lưu KHÔNG bị coi là reset (M1-LIVE-FIX).
   function applySnapshotSeq(maxSeq: number): void {
+    if (!Number.isFinite(maxSeq) || maxSeq < 0) return;
     const previous = lastSeq ?? readStoredSeq(storage, storageKey);
-    const reset = previous !== null && previous > maxSeq;
-    persistSeq(maxSeq);
-    if (reset) {
-      // Nguồn reset: bỏ seq cũ, đồng bộ lại từ snapshot; listener đang chạy nghe tiếp từ mốc mới.
-      for (const sub of subscribers) {
-        if (sub.closed || sub.pendingStart) continue;
-        sub.cursor = maxSeq;
-        void restartSubscriber(sub);
-      }
-    }
+    if (previous === null || maxSeq >= previous) persistSeq(maxSeq);
+  }
+
+  function isAnonymousViewer(): boolean {
+    if (config.credentials && 'anonymous' in config.credentials) return true;
+    const user = auth.currentUser as (typeof auth.currentUser & { isAnonymous?: boolean }) | null;
+    return user?.isAnonymous === true;
   }
 
   async function snapshotLite(signal?: AbortSignal): Promise<Snapshot> {
@@ -906,8 +908,14 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
         // Người xem đọc live/summary trên RTDB (1 lượt đọc), không chạm count()/sum() Firestore.
         counters = countersFromLiveSummary(summary);
         maxSeq = summary.last_seq;
+      } else if (isAnonymousViewer()) {
+        // Người xem ẩn danh không đọc Firestore lượt nào, kể cả cold path khi live/summary thiếu:
+        // lấy summary/seq qua GET /api/live thay vì count()/sum() (M1-LIVE-FIX, QUOTA-01).
+        const feed = await fetchLiveFeed(options.signal);
+        counters = feed.summary ? countersFromLiveSummary(feed.summary) : null;
+        maxSeq = feed.last_seq;
       } else {
-        // live/summary thiếu (hoặc cán bộ cần số Firestore trực tiếp): dùng truy vấn tổng hợp.
+        // live/summary thiếu và là tài khoản vận hành/công dân: dùng truy vấn tổng hợp.
         const [lastSeqFromEvents, firestoreCounters] = await Promise.all([
           readLastSeqFromEvents(),
           readCounters(),
@@ -949,8 +957,17 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     }
   }
 
-  function deliverLiveItem(sub: EventSubscriber, item: LiveEventSummary): boolean {
+  function clearGapTimer(sub: EventSubscriber): void {
+    if (sub.gapTimer) {
+      clearTimeout(sub.gapTimer);
+      sub.gapTimer = null;
+    }
+  }
+
+  function emitLiveItem(sub: EventSubscriber, item: LiveEventSummary): boolean {
     if (sub.closed || disposed) return false;
+    sub.buffer.delete(item.seq);
+    for (const seq of [...sub.buffer.keys()]) if (seq <= sub.cursor) sub.buffer.delete(seq);
     if (item.seq <= sub.cursor) return false;
     sub.cursor = item.seq;
     if (lastSeq === null || item.seq > lastSeq) persistSeq(item.seq);
@@ -960,11 +977,58 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     return true;
   }
 
-  function deliverLiveList(sub: EventSubscriber, items: LiveEventSummary[]): void {
-    for (const item of items) {
-      if (sub.closed || disposed) return;
-      deliverLiveItem(sub, item);
+  function drainLiveBuffer(sub: EventSubscriber): void {
+    if (sub.closed || disposed) return;
+    for (;;) {
+      const next = sub.buffer.get(sub.cursor + 1);
+      if (!next) break;
+      sub.buffer.delete(next.seq);
+      emitLiveItem(sub, next);
     }
+    for (const seq of [...sub.buffer.keys()]) if (seq <= sub.cursor) sub.buffer.delete(seq);
+    if (sub.buffer.size === 0) clearGapTimer(sub);
+  }
+
+  // Sự kiện đến từ listener realtime: nếu seq lớn hơn con trỏ + 1 thì giữ trong bộ đệm chờ
+  // sự kiện còn thiếu, tối đa resyncDelayMs (mặc định 2 s) rồi resync (M1-LIVE-FIX).
+  function queueLiveItem(sub: EventSubscriber, item: LiveEventSummary): void {
+    if (sub.closed || disposed) return;
+    if (item.seq <= sub.cursor) return;
+    if (item.seq === sub.cursor + 1) {
+      emitLiveItem(sub, item);
+      drainLiveBuffer(sub);
+      return;
+    }
+    if (!sub.buffer.has(item.seq)) sub.buffer.set(item.seq, item);
+    if (sub.gapTimer) return;
+    sub.gapTimer = setTimeout(() => {
+      sub.gapTimer = null;
+      if (sub.closed || disposed || sub.mode !== 'rtdb') return;
+      void restartSubscriber(sub).then(() => {
+        if (sub.closed || disposed || !sub.buffer.size) return;
+        const minPending = Math.min(...sub.buffer.keys());
+        if (minPending > sub.cursor + 1) {
+          // Vòng đệm không còn sự kiện thiếu: chấp nhận bỏ khoảng trống và phát phần đã đệm.
+          sub.cursor = minPending - 1;
+          if (lastSeq === null || sub.cursor > lastSeq) persistSeq(sub.cursor);
+        }
+        drainLiveBuffer(sub);
+      });
+    }, resyncDelayMs);
+    if (typeof (sub.gapTimer as { unref?: () => void }).unref === 'function') {
+      (sub.gapTimer as { unref: () => void }).unref();
+    }
+  }
+
+  // Danh sách đã sắp xếp (resync/poll): phát theo thứ tự, không chờ khoảng trống đầu kỳ.
+  function deliverLiveList(sub: EventSubscriber, items: LiveEventSummary[]): void {
+    const sorted = [...items].sort((a, b) => a.seq - b.seq);
+    for (const item of sorted) {
+      if (sub.closed || disposed) return;
+      if (item.seq <= sub.cursor) continue;
+      emitLiveItem(sub, item);
+    }
+    drainLiveBuffer(sub);
   }
 
   function detachLiveListener(sub: EventSubscriber): void {
@@ -1075,7 +1139,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
           if (!item) return;
           metrics.rtdbReads += 1;
           metrics.rtdbBytesDownloaded += utf8Bytes(rawValue);
-          deliverLiveItem(sub, item);
+          queueLiveItem(sub, item);
         },
         () => {
           if (sub.closed || disposed) return;
@@ -1200,6 +1264,8 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
       pollInFlight: false,
       pollNow: null,
       holdsConnection: false,
+      buffer: new Map(),
+      gapTimer: null,
     };
     subscribers.add(sub);
     const begin = async (): Promise<void> => {
@@ -1223,6 +1289,8 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     return () => {
       if (sub.closed) return;
       sub.closed = true;
+      clearGapTimer(sub);
+      sub.buffer.clear();
       detachLiveListener(sub);
       stopPolling(sub);
       subscribers.delete(sub);
@@ -1693,6 +1761,8 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
     disposed = true;
     for (const sub of subscribers) {
       sub.closed = true;
+      clearGapTimer(sub);
+      sub.buffer.clear();
       detachLiveListener(sub);
       stopPolling(sub);
     }

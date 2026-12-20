@@ -132,14 +132,17 @@ export function liveSummaryOf(entry: EventEntry): LiveEventSummary {
     ?? (typeof payload.violation_code === 'string' ? payload.violation_code : null);
   const node = event.live?.node
     ?? (typeof payload.node_id === 'string' ? payload.node_id : null);
-  return {
-    id: event.live?.id ?? event.target_id ?? '',
+  // Không rơi về target_id: với sự kiện cán bộ/lệnh, target_id có thể là uid hoặc id nội bộ.
+  // Chỉ id vi phạm VIO-... (do buildLiveEventSummary kiểm mẫu) mới được phép ra công khai.
+  const summary: LiveEventSummary = {
     seq: entry.seq,
     type: event.type,
     code: code ?? null,
     node: node ?? null,
     at: event.at,
   };
+  if (typeof event.live?.id === 'string' && event.live.id) summary.id = event.live.id;
+  return summary;
 }
 
 export function liveSummariesOf(entries: EventEntry[]): LiveEventSummary[] {

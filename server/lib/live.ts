@@ -6,8 +6,6 @@ import { ServerValue } from 'firebase-admin/database';
 import type { Database } from 'firebase-admin/database';
 import { VIOLATION_LIFECYCLE } from '../../shared/gen/catalog.ts';
 import { LIVE_EVENTS_LIMIT } from '../../shared/transport/budget.ts';
-import { licensePointsUsed } from '../../shared/rules/penalty.ts';
-import type { ViolationLike } from '../../shared/rules/penalty.ts';
 import {
   LIVE_EVENTS_PATH,
   LIVE_SUMMARY_PATH,
@@ -30,10 +28,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function nonNegativeInt(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.max(0, Math.trunc(value))
-    : 0;
+function finiteOrZero(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function byteLength(value: unknown): number {
@@ -57,16 +53,18 @@ export async function readLatestEventSeqFromFirestore(db: Firestore): Promise<nu
 async function countStatus(db: Firestore, status: string): Promise<number> {
   const snap = await db.collection('violations').where('status', '==', status).count().get();
   addFirestoreReads(1);
-  return nonNegativeInt((snap.data() as { count?: number }).count);
+  return finiteOrZero((snap.data() as { count?: number }).count);
 }
 
 async function sumField(query: Query, field: string): Promise<number> {
   const snap = await query.aggregate({ total: AggregateField.sum(field) }).get();
   addFirestoreReads(1);
-  return nonNegativeInt((snap.data() as { total?: number | null }).total ?? 0);
+  return finiteOrZero((snap.data() as { total?: number | null }).total ?? 0);
 }
 
-// Dựng live/summary lần đầu từ dữ liệu Firestore hiện có (12 truy vấn tổng hợp + seq cuối).
+// Dựng live/summary từ count()/sum() trên Firestore: 8 count + 7 sum (tiền/điểm) + 1 đọc seq cuối,
+// không quét toàn bộ danh sách vi phạm (M1-LIVE-FIX). Điểm GPLX tính đúng ngữ nghĩa shared/rules:
+// ưu tiên points_deducted khi có (kể cả 0, kẹp âm về 0), thiếu trường thì dùng points.
 async function readLiveBaseline(db: Firestore, now: string): Promise<LiveSummary> {
   const states = VIOLATION_LIFECYCLE.states;
   const counts = await Promise.all(states.map(state => countStatus(db, state.id)));
@@ -77,29 +75,87 @@ async function readLiveBaseline(db: Firestore, now: string): Promise<LiveSummary
   const pointStatuses = states.filter(state => state.pointsDeducted).map(state => state.id);
   const dueStatuses = states.filter(state => state.paymentAllowed).map(state => state.id);
   const violations = db.collection('violations');
-  const [totalRaw, dueRaw, paidRaw] = await Promise.all([
+  const pointQuery = () => violations.where('status', 'in', pointStatuses);
+  const [totalRaw, dueRaw, paidRaw, deductedSum, pointsWithDeducted, pointsWithNegative, pointsAll] = await Promise.all([
     pointStatuses.length
-      ? sumField(violations.where('status', 'in', pointStatuses), 'fine_vnd')
+      ? sumField(pointQuery(), 'fine_vnd')
       : Promise.resolve(0),
     dueStatuses.length
       ? sumField(violations.where('status', 'in', dueStatuses), 'fine_vnd')
       : Promise.resolve(0),
     sumField(violations.where('status', '==', 'paid'), 'fine_vnd'),
+    pointStatuses.length
+      ? sumField(pointQuery().where('points_deducted', '>=', 0), 'points_deducted')
+      : Promise.resolve(0),
+    pointStatuses.length
+      ? sumField(pointQuery().where('points_deducted', '>=', 0), 'points')
+      : Promise.resolve(0),
+    pointStatuses.length
+      ? sumField(pointQuery().where('points_deducted', '<', 0), 'points')
+      : Promise.resolve(0),
+    pointStatuses.length
+      ? sumField(pointQuery(), 'points')
+      : Promise.resolve(0),
   ]);
-  // Điểm GPLX: dùng đúng hàm shared/rules (ưu tiên points_deducted rồi points) để khớp UI.
-  let pointsUsed = 0;
-  if (pointStatuses.length) {
-    const pointSnap = await violations.where('status', 'in', pointStatuses).get();
-    addFirestoreReads(Math.max(1, pointSnap.docs.length));
-    pointsUsed = licensePointsUsed(pointSnap.docs.map(doc => doc.data() as ViolationLike));
-  }
-  summary.totalAmount = Math.max(0, totalRaw);
-  summary.dueAmount = Math.max(0, dueRaw);
-  summary.paidAmount = Math.max(0, paidRaw);
-  summary.licensePointsUsed = Math.max(0, pointsUsed);
+  // Tài liệu thiếu points_deducted (không khớp bộ lọc >=0 hay <0): cộng points như licensePointsUsed.
+  const pointsMissingField = Math.max(0, pointsAll - pointsWithDeducted - pointsWithNegative);
+  const pointsUsed = deductedSum + pointsMissingField;
+  summary.totalAmount = totalRaw;
+  summary.dueAmount = dueRaw;
+  summary.paidAmount = paidRaw;
+  summary.licensePointsUsed = pointsUsed;
   summary.last_seq = await readLatestEventSeqFromFirestore(db);
   summary.updated_at = now;
+  // Giá trị âm bất thường vẫn giữ nguyên để thấy sai lệch, log cảnh báo và đánh dấu dirty.
+  const normalized = normalizeLiveSummary(summary);
+  summary.dirty = normalized ? normalized.dirty : false;
   return summary;
+}
+
+export interface LiveSyncInput {
+  items?: Array<Partial<LiveEventSummary> | null | undefined>;
+  delta?: LiveSummaryDelta | null;
+  lastSeq?: number | null;
+  now?: string;
+}
+
+// Đánh dấu live/summary cần đối soát sau khi đồng bộ sau commit lỗi.
+export async function markLiveSummaryDirty(rtdb: Database, now = new Date().toISOString()): Promise<void> {
+  try {
+    await rtdb.ref(LIVE_SUMMARY_PATH).update({ dirty: true, updated_at: now });
+    addRtdbWrites(1);
+  } catch (error) {
+    console.error('Không đánh dấu được live/summary dirty:', error);
+  }
+}
+
+// Đẩy sự kiện + tăng summary sau khi Firestore đã commit. Lỗi RTDB không được làm route trả 500:
+// ghi log và đánh dấu dirty để cron/admin đối soát lại sau (M1-LIVE-FIX).
+export async function syncLiveAfterCommit(rtdb: Database, input: LiveSyncInput): Promise<boolean> {
+  const now = input.now ?? new Date().toISOString();
+  try {
+    if (input.items && input.items.length) await publishLiveEvents(rtdb, input.items);
+    if (input.delta || (typeof input.lastSeq === 'number' && Number.isFinite(input.lastSeq) && input.lastSeq > 0)) {
+      await applyLiveSummaryDelta(rtdb, input.delta ?? null, input.lastSeq ?? null, now);
+    }
+    return true;
+  } catch (error) {
+    console.error('Không đồng bộ được live/summary sau commit:', error);
+    await markLiveSummaryDirty(rtdb, now);
+    return false;
+  }
+}
+
+// Dựng lại live/summary từ count()/sum() (không quét toàn bộ), dùng cho cron/admin đối soát.
+export async function rebuildLiveSummary(
+  db: Firestore,
+  rtdb: Database,
+  now = new Date().toISOString(),
+): Promise<LiveSummary> {
+  const baseline = await readLiveBaseline(db, now);
+  await rtdb.ref(LIVE_SUMMARY_PATH).set(baseline);
+  addRtdbWrites(1);
+  return baseline;
 }
 
 // Bảo đảm live/summary có số nền trước khi áp các phép tăng của lượt ghi hiện tại.
@@ -221,12 +277,12 @@ export function applyDeltaToSummary(
     updated_at: now ?? summary.updated_at,
   };
   for (const [status, value] of Object.entries(delta.byStatus)) {
-    next.byStatus[status] = Math.max(0, (next.byStatus[status] ?? 0) + value);
+    next.byStatus[status] = (next.byStatus[status] ?? 0) + value;
   }
-  next.totalAmount = Math.max(0, next.totalAmount + delta.totalAmount);
-  next.dueAmount = Math.max(0, next.dueAmount + delta.dueAmount);
-  next.paidAmount = Math.max(0, next.paidAmount + delta.paidAmount);
-  next.licensePointsUsed = Math.max(0, next.licensePointsUsed + delta.licensePointsUsed);
+  next.totalAmount += delta.totalAmount;
+  next.dueAmount += delta.dueAmount;
+  next.paidAmount += delta.paidAmount;
+  next.licensePointsUsed += delta.licensePointsUsed;
   if (typeof lastSeq === 'number' && Number.isFinite(lastSeq)) {
     next.last_seq = Math.max(next.last_seq, Math.floor(lastSeq));
   }
