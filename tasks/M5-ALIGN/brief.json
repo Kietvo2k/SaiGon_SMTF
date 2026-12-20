@@ -1,0 +1,19 @@
+{
+  "task": "M5-ALIGN",
+  "role": "docs",
+  "branch": "plan12/m5-align",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m5-align",
+  "baseSha": "98107492f28d395385f79c71bfd35cf91b668fc3",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M5-GATE"],
+  "writablePaths": [
+    "docs/agent/PUBLIC-DEMO-SPEC.md",
+    "docs/agent/DECISIONS.md",
+    "scripts/hardtest/release/DOCKER-01.test.mjs",
+    "tasks/M5-ALIGN/"
+  ],
+  "requiredReads": ["tasks/M5-ALIGN/BRIEF.md"],
+  "round": 0,
+  "edgeCase": "firebase.json để Firestore cổng 8080 thì DOCKER-01 phải đỏ, còn Dockerfile thiếu ở docker/dev.Dockerfile cũng phải bị báo",
+  "firstCheck": "npm run check:docs"
+}
