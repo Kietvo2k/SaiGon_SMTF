@@ -1,0 +1,26 @@
+{
+  "task": "M5-QA",
+  "role": "browser-qa",
+  "branch": "plan12/m5-qa",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m5-qa",
+  "baseSha": "e28190aa65ae2cebd63768c03fea32d6838b53ce",
+  "specVersion": "plan-2026-12",
+  "requirements": [
+    "M3-CITIZEN",
+    "M3-OFFICER",
+    "M3-MAP",
+    "M2-STATION",
+    "QUOTA-01"
+  ],
+  "writablePaths": [
+    "tasks/M5-QA/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M5-QA/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "Bản đồ 2D phải hiện nhãn số liệu trực tiếp khi trạm 3D thật giữ lease và ô Trạng thái trực tiếp phải khớp; không request nào ra ngoài origin cục bộ.",
+  "firstCheck": "npm run dev (gốc worktree), mở http://127.0.0.1:5173"
+}
