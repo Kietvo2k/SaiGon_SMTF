@@ -15,7 +15,7 @@ const workspaceBin = (rel) => [join(root, 'outputs/smart-traffic/web/node_module
 const webRoot = join(root, 'outputs/smart-traffic/web');
 const node = process.execPath;
 const minute = 60_000;
-const releaseIds = ['PUB-01', 'DATA-01', 'SIM-01', 'AI-01', 'CAM-01', 'USER-01', 'PERF-01', 'DOCKER-01'];
+const releaseIds = ['PUB-01', 'DATA-01', 'SIM-01', 'AI-01', 'CAM-01', 'USER-01', 'PERF-01', 'DOCKER-01', 'SYNC-01', 'CATALOG-01', 'QUOTA-01', 'INTEG-01'];
 const usage = 'node scripts/hardtest/run.mjs --profile ci|release [--output-dir <thư mục cha>]';
 
 function parseArguments(args) {
@@ -41,9 +41,10 @@ function nodeTests(id, files, timeoutMs = 3 * minute, requiredCases = []) {
 
 const caseIds = (prefix, count) => Array.from({ length: count }, (_, i) => `${prefix}-${String(i + 1).padStart(2, '0')}`);
 
+// Emulator chạy qua scripts/hardtest/emulator-exec.mjs để đọc HARDTEST_FIREBASE_CONFIG (cổng riêng, không tranh gate khác).
 function emulatorTests(id, files, timeoutMs = 5 * minute) {
   return {
-    id, command: node, cwd: root, args: ['server/test/emulator-runner.mjs', ...files],
+    id, command: node, cwd: root, args: ['scripts/hardtest/emulator-exec.mjs', ...files],
     timeoutMs, reporter: 'tap', requiredFiles: files,
   };
 }
@@ -52,6 +53,13 @@ function ciChecks(outputDir) {
   const vitestReport = join(outputDir, 'WEB-TEST.json');
   return [
     nodeTests('AGENT-PREFLIGHT', ['scripts/agent/preflight.test.mjs']),
+    nodeTests('CATALOG-DRIFT', ['scripts/hardtest/catalog-drift.test.mjs']),
+    {
+      id: 'ASSET-BUDGET', command: node, cwd: root, args: ['scripts/perf/asset-budget.mjs'], timeoutMs: 3 * minute,
+    },
+    {
+      id: 'AGENT-DOCS', command: node, cwd: root, args: ['scripts/agent/check-docs.mjs'], timeoutMs: 3 * minute,
+    },
     nodeTests('GATE-META', ['scripts/hardtest/kpi.test.mjs', 'scripts/hardtest/evidence.test.mjs', 'scripts/hardtest/meta.test.mjs'], 3 * minute, caseIds('GATE-META', 9)),
     nodeTests('GATE-CROSS', ['scripts/hardtest/cross.test.mjs'], 3 * minute, caseIds('GATE-CROSS', 5)),
     nodeTests('SIM-REGRESSION', ['outputs/hcmc-poc/test/*.test.mjs'], 18 * minute),

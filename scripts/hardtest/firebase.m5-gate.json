@@ -1,0 +1,24 @@
+{
+  "emulators": {
+    "auth": {
+      "port": 9599
+    },
+    "firestore": {
+      "port": 8680
+    },
+    "database": {
+      "port": 9600
+    },
+    "ui": {
+      "enabled": false,
+      "port": 5350
+    },
+    "hub": {
+      "port": 5300
+    },
+    "logging": {
+      "port": 5400
+    },
+    "singleProjectMode": true
+  }
+}
