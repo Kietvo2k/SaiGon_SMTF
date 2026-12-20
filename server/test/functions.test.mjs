@@ -1267,3 +1267,34 @@ test('GET /api/live/reconcile: chỉ admin/cron, dựng lại live/summary từ 
     else process.env.CRON_SECRET = previousCronSecret;
   }
 });
+
+test('GET /api/public/lookup: cần token (kể cả ẩn danh), chỉ trả vi phạm đã xác nhận và trường công khai (M3-WIRE)', async () => {
+  const path = `/api/public/lookup?plate=${encodeURIComponent('51K-888.88')}`;
+  assert.equal((await call('GET', path)).status, 401);
+  assert.equal((await call('GET', '/api/public/lookup', { as: 'citizen1' })).status, 422);
+  assert.equal((await call('GET', `/api/public/lookup?plate=${encodeURIComponent('<script>')}`, { as: 'citizen1' })).status, 422);
+  assert.equal((await call('POST', path, { as: 'citizen1', body: {} })).status, 405);
+
+  await putViolation('VIO-PUB-REVIEW', { status: 'needs_review', plate: '51K-888.88', owner_name: 'Nguyễn Văn A', owner_phone: '0900000001' });
+  await putViolation('VIO-PUB-NOTIFIED', {
+    status: 'notified', plate: '51K-888.88', owner_name: 'Nguyễn Văn A', owner_phone: '0900000001',
+    review: { by: 'officer1', note: 'ghi chú nội bộ' },
+  });
+  const anon = await anonymousIdToken();
+  const res = await call('GET', path, { token: anon });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.plate, '51K-888.88');
+  const allowed = new Set(['confirmed', 'notified', 'paid', 'appealed', 'upheld']);
+  assert.ok(res.body.items.length >= 1);
+  assert.ok(res.body.items.every(item => allowed.has(item.status)), 'không trả needs_review/dismissed/cancelled');
+  assert.ok(res.body.items.some(item => item.id === 'VIO-PUB-NOTIFIED'));
+  assert.ok(!res.body.items.some(item => item.id === 'VIO-PUB-REVIEW'));
+  const fields = new Set(['id', 'violation_code', 'status', 'plate', 'vehicle_class', 'occurred_at', 'camera_id', 'node_id', 'excess_kmh', 'fine_vnd']);
+  for (const item of res.body.items) {
+    assert.deepEqual(Object.keys(item).filter(key => !fields.has(key)), [], 'chỉ trường công khai');
+  }
+  assert.ok(!/Nguyễn Văn A|0900000001|officer1|ghi chú nội bộ|citizen1/.test(res.text), 'không lộ chủ xe, SĐT, uid hay ghi chú duyệt');
+  const none = await call('GET', `/api/public/lookup?plate=${encodeURIComponent('99Z-999.99')}`, { token: anon });
+  assert.equal(none.status, 200);
+  assert.deepEqual(none.body.items, []);
+});

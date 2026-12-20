@@ -19,6 +19,7 @@ import { fetchRoadsGeometry, type RoadGeometryMap } from '@/shared/map/geo';
 import { DEFAULT_ROUTE_MODE, nearestGraphNode, planDetour, type RoutePlan } from '@/shared/map/routing';
 import type { RouteMode } from '../../../../../../../shared/ports/route';
 import type { JunctionView } from '@/shared/map/types';
+import { LiveStatus } from '../LiveStatus';
 import { CongestionAlerts } from './CongestionAlerts';
 import { JunctionDetail } from './JunctionDetail';
 import { MapView } from './MapView';
@@ -175,6 +176,8 @@ export function MapPage() {
           </Link>
         </Button>
       </div>
+
+      <LiveStatus />
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0 space-y-3">

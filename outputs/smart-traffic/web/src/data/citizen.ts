@@ -4,6 +4,7 @@
 // Không chép hằng số dùng chung: nhãn vi phạm, mức phạt, điểm GPLX và tài khoản kho bạc đọc từ shared/catalog.
 
 import {
+  CAMERAS,
   EVIDENCE_KIND_LABELS,
   JUNCTIONS,
   PENALTY_RULES,
@@ -18,17 +19,10 @@ import {
   type VehicleClassGroup,
   type ViolationCode,
 } from '../../../../../shared/gen/catalog';
-import { makeApi, mediaUrl, login as apiLogin } from '../lib/api';
-import type {
-  CitizenAccount,
-  CitizenComplaintDetail,
-  CitizenViolationDetail,
-  CitizenViolationItem,
-  NotificationPage,
-  Page,
-} from '../lib/types';
+import { callApi, ensureViewer, resolveDataMode } from '../lib/backend';
+import { getTrafficDataSource } from './traffic';
 import { normalizeLookupPlate } from '../lib/lookup';
-import type { PublicAlertsView } from '../lib/alerts';
+import { levelLabel, type PublicAlertsView } from '../lib/alerts';
 import {
   fineAmountOf,
   isDue,
@@ -92,6 +86,10 @@ export type CitizenViolation = {
   penalty: CitizenPenalty;
   evidence: CitizenEvidence[];
   excess_kmh?: number;
+  /** Số tiền/điểm lưu trên Firestore; `fineAmountOf` và bộ đếm của shared/rules ưu tiên hai trường này. */
+  fine_vnd?: number;
+  points?: number;
+  points_deducted?: number;
   can_pay: boolean;
   can_complain: boolean;
 };
@@ -163,6 +161,8 @@ export type CreateComplaintInput = {
 export type CitizenPaymentQr = PaymentQRResult;
 
 export interface CitizenDataPort {
+  /** false khi máy chủ chưa có route gắn/bỏ gắn biển (chế độ Firebase): giao diện ẩn biểu mẫu. */
+  readonly canManagePlates?: boolean;
   listProfiles(): Promise<CitizenProfileSummary[]>;
   loadDashboard(profileId: string): Promise<CitizenDashboardData>;
   bindPlate(profileId: string, input: BindPlateInput): Promise<CitizenDashboardData>;
@@ -292,7 +292,7 @@ interface SampleProfileState {
   notifications: CitizenNotification[];
 }
 
-function cloneData<T>(value: T): T {
+export function cloneData<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
@@ -367,7 +367,7 @@ function scenarioPlate(plate: string, boundAt: string): LinkedPlate {
 }
 
 /** Nội dung chuyển khoản thống nhất với mã QR (đã chuẩn hóa: chữ hoa, bỏ dấu gạch). */
-function paymentRefText(violationId: string): string {
+export function paymentRefText(violationId: string): string {
   return `NP ${violationId.replace(/[^A-Za-z0-9]+/g, ' ').trim().toUpperCase()}`;
 }
 
@@ -744,7 +744,7 @@ function dashboardFor(state: SampleProfileState): CitizenDashboardData {
 
 const localPaymentQr = createLocalPaymentQR();
 
-function buildPaymentQr(amount: number, ref: string): Promise<PaymentQRResult> {
+export function buildPaymentQr(amount: number, ref: string): Promise<PaymentQRResult> {
   const account: PaymentAccount = {
     bankBin: TREASURY_ACCOUNT.bankBin,
     accountNumber: TREASURY_ACCOUNT.accountNumber,
@@ -754,7 +754,7 @@ function buildPaymentQr(amount: number, ref: string): Promise<PaymentQRResult> {
   return localPaymentQr.create({ amount, ref, account });
 }
 
-function validateComplaintInput(input: CreateComplaintInput): { reason: string; message: string | null } {
+export function validateComplaintInput(input: CreateComplaintInput): { reason: string; message: string | null } {
   const kind = String(input.kind ?? '');
   if (!['priority_vehicle', 'wrong_plate', 'other'].includes(kind)) {
     throw new CitizenDataError('VALIDATION', 'Loại khiếu nại không hợp lệ');
@@ -900,274 +900,7 @@ export function createSampleCitizenAdapter(): CitizenDataPort {
   };
 }
 
-// ---------- Adapter API cũ (qua lib/api.ts) ----------
-
-interface ApiPublicItem {
-  id: string;
-  violation_code: string;
-  violation_label?: string;
-  status: string;
-  occurred_at: string;
-  node_label?: string | null;
-  camera_id?: string | null;
-  penalty?: Partial<CitizenPenalty> | null;
-  evidence?: { kind: string; url: string }[];
-}
-
-function normalizePenalty(raw: unknown): CitizenPenalty {
-  const p = (raw ?? {}) as Partial<CitizenPenalty>;
-  return {
-    vnd_min: typeof p.vnd_min === 'number' ? p.vnd_min : null,
-    vnd_max: typeof p.vnd_max === 'number' ? p.vnd_max : null,
-    license_deduction_points: typeof p.license_deduction_points === 'number' ? p.license_deduction_points : null,
-    source: typeof p.source === 'string' ? p.source : '',
-    verified: p.verified === true,
-  };
-}
-
-function resolveEvidenceUrl(url: string): string {
-  if (!url) return '';
-  if (/^(?:[a-z][a-z0-9+.-]*:)/i.test(url)) return url;
-  return mediaUrl(url);
-}
-
-function mapComplaint(row: CitizenComplaintDetail): CitizenComplaint {
-  return {
-    id: row.id,
-    violation_id: row.violation_id,
-    kind: row.kind,
-    reason: row.reason,
-    message: row.message,
-    status: row.status,
-    resolution: row.resolution,
-    created_at: row.created_at,
-    resolved_at: row.resolved_at,
-  };
-}
-
-export function createApiCitizenAdapter(token: string | null, onUnauthorized?: () => void): CitizenDataPort {
-  const api = makeApi(token, onUnauthorized);
-  const recordedPayments = new Map<string, CitizenPayment>();
-  let lastData: CitizenDashboardData | null = null;
-
-  async function loadAccountDashboard(): Promise<CitizenDashboardData> {
-    const account = await api.get<CitizenAccount>('/citizen/account');
-    const [violationPage, notificationPage] = await Promise.all([
-      api.get<Page<CitizenViolationItem>>('/citizen/violations?page_size=100'),
-      api.get<NotificationPage>('/citizen/notifications?page_size=50'),
-    ]);
-    const results = await Promise.all((violationPage.items ?? []).map(async item => {
-      let detail: CitizenViolationDetail | null = null;
-      try {
-        detail = await api.get<CitizenViolationDetail>(`/citizen/violations/${encodeURIComponent(item.id)}`);
-      } catch {
-        detail = null;
-      }
-      const status = detail?.status ?? item.status;
-      const penalty = normalizePenalty(detail?.penalty ?? item.penalty);
-      const complaints = await Promise.all((detail?.complaints ?? []).map(async summary => {
-        try {
-          const full = await api.get<CitizenComplaintDetail>(`/citizen/complaints/${encodeURIComponent(summary.id)}`);
-          return mapComplaint(full);
-        } catch {
-          return {
-            id: summary.id,
-            violation_id: item.id,
-            kind: summary.kind,
-            reason: '',
-            message: null,
-            status: summary.status,
-            resolution: null,
-            created_at: summary.created_at,
-            resolved_at: summary.resolved_at,
-          };
-        }
-      }));
-      const rawDetail = detail as (CitizenViolationDetail & { vehicle_class?: string; excess_kmh?: number }) | null;
-      const rawItem = item as CitizenViolationItem & { vehicle_class?: string; excess_kmh?: number };
-      const excessKmh = typeof rawDetail?.excess_kmh === 'number' ? rawDetail.excess_kmh
-        : typeof rawItem.excess_kmh === 'number' ? rawItem.excess_kmh : undefined;
-      const violation: CitizenViolation = {
-        id: item.id,
-        violation_code: item.violation_code,
-        violation_label: item.violation_label || VIOLATION_LABELS[item.violation_code as ViolationCode] || item.violation_code,
-        status,
-        plate: item.plate,
-        vehicle_class: rawDetail?.vehicle_class ?? rawItem.vehicle_class ?? '',
-        occurred_at: item.occurred_at,
-        node_label: item.node_label ?? '',
-        camera_id: detail?.camera_id ?? null,
-        penalty,
-        evidence: (detail?.evidence ?? []).map(e => ({ kind: e.kind, url: resolveEvidenceUrl(e.url) })),
-        ...(excessKmh != null ? { excess_kmh: excessKmh } : {}),
-        can_pay: false,
-        can_complain: status === 'notified' && detail?.can_complain === true,
-      };
-      violation.can_pay = isDue(violation) && detail?.can_pay === true && payableAmount(violation) > 0;
-      return { violation, complaints };
-    }));
-
-    const violations: CitizenViolation[] = [];
-    const complaints: CitizenComplaint[] = [];
-    for (const result of results) {
-      violations.push(result.violation);
-      complaints.push(...result.complaints);
-    }
-    violations.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
-    const payments: CitizenPayment[] = violations
-      .filter(item => item.status === 'paid')
-      .map(item => recordedPayments.get(item.id) ?? {
-        id: `PM-${item.id}`,
-        violation_id: item.id,
-        amount_vnd: payableAmount(item),
-        status: 'recorded',
-        created_at: '',
-        method: 'vietqr',
-        ref: paymentRefText(item.id),
-      });
-    const profile: CitizenProfile = {
-      id: 'self',
-      full_name: account.full_name || account.display_name || account.username,
-      display_name: account.display_name,
-      username: account.username,
-      phone: account.phone,
-      email: account.email,
-      plates: (account.plates ?? []).map(p => ({ plate: p.plate, vehicle_class: p.vehicle_class, bound_at: p.bound_at })),
-      max_plates: account.max_plates,
-    };
-    const notifications: CitizenNotification[] = (notificationPage.items ?? []).map(item => ({
-      id: item.id,
-      violation_id: item.violation_id,
-      kind: item.kind,
-      title: item.title,
-      body: item.body,
-      read_at: item.read_at,
-      created_at: item.created_at,
-    }));
-    const data: CitizenDashboardData = {
-      profile,
-      violations,
-      payments,
-      complaints,
-      notifications,
-      counters: summarizeCounters(violations),
-    };
-    lastData = data;
-    return cloneData(data);
-  }
-
-  return {
-    async listProfiles(): Promise<CitizenProfileSummary[]> {
-      return [{ id: 'self', full_name: '', sample_id_number: null }];
-    },
-
-    async loadDashboard(): Promise<CitizenDashboardData> {
-      return loadAccountDashboard();
-    },
-
-    async bindPlate(_profileId: string, input: BindPlateInput): Promise<CitizenDashboardData> {
-      const plate = String(input.plate ?? '').trim().toUpperCase();
-      const code = String(input.registration_code ?? '').trim();
-      if (!PLATE_RE.test(plate)) throw new CitizenDataError('PLATE_FORMAT', 'Biển số chưa đúng định dạng');
-      if (!/^\d{8}$/.test(code)) throw new CitizenDataError('PLATE_CODE', 'Mã đăng ký xe gồm 8 chữ số');
-      await api.post('/citizen/account/plates', {
-        plate,
-        vehicle_class: input.vehicle_class,
-        registration_code: code,
-      });
-      return loadAccountDashboard();
-    },
-
-    async unbindPlate(_profileId: string, plate: string): Promise<CitizenDashboardData> {
-      await api.del(`/citizen/account/plates/${encodeURIComponent(plate)}`);
-      return loadAccountDashboard();
-    },
-
-    async payViolation(_profileId: string, violationId: string): Promise<{ data: CitizenDashboardData; payment: CitizenPayment }> {
-      const data = lastData ?? await loadAccountDashboard();
-      const violation = data.violations.find(item => item.id === violationId);
-      if (!violation) throw new CitizenDataError('NOT_FOUND', 'Không tìm thấy vi phạm');
-      if (violation.status !== 'notified') throw new CitizenDataError('NOT_PAYABLE', 'Chỉ nộp được khi vi phạm đã được thông báo');
-      const amount = payableAmount(violation);
-      if (amount <= 0) throw new CitizenDataError('PENALTY_UNAVAILABLE', 'Mức phạt chưa được xác minh');
-      // TODO(M1-FUNCTIONS): đổi sang POST /api/payments qua TrafficTransport/Vercel Function khi có.
-      await api.post(`/citizen/violations/${encodeURIComponent(violationId)}/pay`, { confirm: true });
-      const payment: CitizenPayment = {
-        id: `PM-${violationId}`,
-        violation_id: violationId,
-        amount_vnd: amount,
-        status: 'recorded',
-        created_at: new Date().toISOString(),
-        method: 'vietqr',
-        ref: paymentRefText(violationId),
-      };
-      recordedPayments.set(violationId, payment);
-      const next = await loadAccountDashboard();
-      const persisted = next.payments.find(item => item.violation_id === violationId) ?? payment;
-      return { data: next, payment: persisted };
-    },
-
-    async createComplaint(_profileId: string, input: CreateComplaintInput): Promise<{ data: CitizenDashboardData; complaint: CitizenComplaint }> {
-      const { reason, message } = validateComplaintInput(input);
-      const res = await api.post<{ id: string }>('/citizen/complaints', {
-        violation_id: input.violation_id,
-        kind: input.kind,
-        reason,
-        ...(message ? { message } : {}),
-      });
-      const next = await loadAccountDashboard();
-      const complaint = next.complaints.find(item => item.id === res.id) ?? {
-        id: res.id,
-        violation_id: input.violation_id,
-        kind: input.kind,
-        reason,
-        message,
-        status: 'open',
-        resolution: null,
-        created_at: new Date().toISOString(),
-        resolved_at: null,
-      };
-      return { data: next, complaint };
-    },
-
-    async markNotificationsRead(_profileId: string, ids: string[]): Promise<CitizenDashboardData> {
-      if (ids.length > 0) await api.post('/citizen/notifications/read', { ids });
-      return loadAccountDashboard();
-    },
-
-    async createPaymentQr(_profileId: string, violationId: string): Promise<CitizenPaymentQr> {
-      const data = lastData ?? await loadAccountDashboard();
-      const violation = data.violations.find(item => item.id === violationId);
-      if (!violation) throw new CitizenDataError('NOT_FOUND', 'Không tìm thấy vi phạm');
-      if (violation.status !== 'notified') throw new CitizenDataError('NOT_PAYABLE', 'Chỉ nộp được khi vi phạm đã được thông báo');
-      const amount = payableAmount(violation);
-      if (amount <= 0) throw new CitizenDataError('PENALTY_UNAVAILABLE', 'Mức phạt chưa được xác minh');
-      return buildPaymentQr(amount, `NP ${violation.id}`);
-    },
-  };
-}
-
-// ---------- Xác thực và tra cứu công khai ----------
-
-export async function loginCitizen(username: string, password: string): Promise<{ access_token: string; role: string }> {
-  return apiLogin(username, password);
-}
-
-export async function registerCitizen(input: {
-  username: string;
-  password: string;
-  full_name: string;
-  email: string;
-  phone?: string;
-}): Promise<void> {
-  await makeApi(null).post('/citizen/account/register', {
-    username: input.username,
-    password: input.password,
-    full_name: input.full_name,
-    email: input.email,
-    ...(input.phone ? { phone: input.phone } : {}),
-  });
-}
+// ---------- Tra cứu công khai và cảnh báo ----------
 
 export type PublicLookupItem = {
   id: string;
@@ -1181,25 +914,73 @@ export type PublicLookupItem = {
   evidence: CitizenEvidence[];
 };
 
+const LOOKUP_PUBLIC_STATUSES: readonly string[] = ['confirmed', 'notified', 'paid', 'appealed', 'upheld'];
+
+export function nodeLabelOf(cameraId: string | null | undefined, nodeId?: string | null): string {
+  const camera = cameraId ? CAMERAS.find(item => item.camera_id === cameraId) : undefined;
+  const junctionId = nodeId || camera?.junction_id || '';
+  const junction = JUNCTIONS.find(item => item.id === junctionId);
+  return junction?.shortName ?? junction?.name ?? junctionId;
+}
+
+interface ApiLookupItem {
+  id: string;
+  violation_code: string;
+  status: string;
+  vehicle_class: string | null;
+  occurred_at: string | null;
+  camera_id: string | null;
+  node_id: string | null;
+  excess_kmh: number | null;
+}
+
 export async function lookupPublicViolations(input: string): Promise<{ items: PublicLookupItem[]; total: number }> {
   const normalized = normalizeLookupPlate(input);
   if (!normalized) throw new CitizenDataError('PLATE_FORMAT', 'Biển số chưa đúng định dạng');
-  const qs = new URLSearchParams({ plate: normalized.plate, vehicle_class: normalized.vehicleClass });
-  const res = await makeApi(null).get<{ items: ApiPublicItem[]; total: number }>(`/public/lookup?${qs.toString()}`);
+  if ((await resolveDataMode()) === 'sample') {
+    const rows = Object.values(getSampleStore())
+      .flatMap(state => state.violations)
+      .filter(item => item.plate === normalized.plate && LOOKUP_PUBLIC_STATUSES.includes(item.status))
+      .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+      .map(item => ({
+        id: item.id,
+        violation_code: item.violation_code,
+        violation_label: item.violation_label,
+        status: item.status,
+        occurred_at: item.occurred_at,
+        node_label: item.node_label,
+        camera_id: item.camera_id,
+        penalty: item.penalty,
+        evidence: cloneData(item.evidence),
+      }));
+    return { items: rows, total: rows.length };
+  }
+  await ensureViewer();
+  const qs = new URLSearchParams({ plate: normalized.plate });
+  const res = await callApi<{ items: ApiLookupItem[]; total: number }>('GET', `/public/lookup?${qs.toString()}`);
   const items = (res.items ?? []).map(item => ({
     id: item.id,
     violation_code: item.violation_code,
-    violation_label: item.violation_label || VIOLATION_LABELS[item.violation_code as ViolationCode] || item.violation_code,
+    violation_label: VIOLATION_LABELS[item.violation_code as ViolationCode] || item.violation_code,
     status: item.status,
-    occurred_at: item.occurred_at,
-    node_label: item.node_label ?? '',
+    occurred_at: item.occurred_at ?? '',
+    node_label: nodeLabelOf(item.camera_id, item.node_id),
     camera_id: item.camera_id ?? null,
-    penalty: normalizePenalty(item.penalty),
-    evidence: (item.evidence ?? []).map(e => ({ kind: e.kind, url: resolveEvidenceUrl(e.url) })),
+    penalty: resolveCatalogPenalty(item.violation_code, item.vehicle_class ?? normalized.vehicleClass, item.excess_kmh),
+    evidence: [],
   }));
   return { items, total: res.total ?? items.length };
 }
 
+/** Cảnh báo kẹt công khai: dự báo trên chuỗi mức nhiệt tĩnh cùng origin (không gọi máy chủ cũ). */
 export async function loadPublicAlerts(): Promise<PublicAlertsView> {
-  return makeApi(null).get<PublicAlertsView>('/public/alerts');
+  const forecast = await getTrafficDataSource().loadForecast();
+  const items = forecast.alerts.map(item => ({
+    name: item.roadName || item.junctionName,
+    level: item.band,
+    level_label: levelLabel(item.band),
+    prob_pct: Math.round(Math.min(1, Math.max(0, item.prob)) * 100),
+    horizon_min: item.horizonMin,
+  }));
+  return { items, total: items.length, updated_at: new Date().toISOString() };
 }

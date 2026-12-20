@@ -28,6 +28,7 @@ export function PlatesPanel({ profileId, data, adapter, onData, sampleMode }: Pr
   const [removing, setRemoving] = useState<string | null>(null);
   const [flash, setFlash] = useState<FlashMessage | null>(null);
 
+  const manageable = adapter.canManagePlates !== false;
   const full = profile.plates.length >= profile.max_plates;
   const plateOk = PLATE_RE.test(plate.trim());
   const codeOk = /^\d{8}$/.test(code.trim());
@@ -97,15 +98,17 @@ export function PlatesPanel({ profileId, data, adapter, onData, sampleMode }: Pr
                     {vehicleClassText(t, item.vehicle_class)} · {t('citizen.plates.boundAt', { date: formatDateTime(item.bound_at) })}
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={removing === item.plate}
-                  onClick={() => unbind(item.plate)}
-                >
-                  {removing === item.plate ? t('citizen.plates.unbinding') : t('citizen.plates.unbind')}
-                </Button>
+                {manageable && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={removing === item.plate}
+                    onClick={() => unbind(item.plate)}
+                  >
+                    {removing === item.plate ? t('citizen.plates.unbinding') : t('citizen.plates.unbind')}
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -113,7 +116,11 @@ export function PlatesPanel({ profileId, data, adapter, onData, sampleMode }: Pr
 
         <div className="border-t pt-4">
           <h3 className="text-sm font-medium">{t('citizen.plates.addTitle')}</h3>
-          {full ? (
+          {!manageable ? (
+            <p className="mt-2 text-sm text-muted-foreground" data-testid="plates-managed">
+              {t('citizen.plates.managedByServer')}
+            </p>
+          ) : full ? (
             <p className="mt-2 text-sm text-muted-foreground">
               {t('citizen.plates.maxReached', { max: profile.max_plates })}
             </p>

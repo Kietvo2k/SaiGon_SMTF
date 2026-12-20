@@ -21,13 +21,14 @@ import {
   violationLabelText
 } from './labels';
 
-type ViolationFilter = 'needs_review' | 'confirmed' | 'notified' | 'disputed' | 'paid' | 'dismissed' | 'new' | 'all';
+type ViolationFilter = 'needs_review' | 'confirmed' | 'notified' | 'disputed' | 'appealed' | 'paid' | 'dismissed' | 'new' | 'all';
 
 const FILTERS: readonly ViolationFilter[] = [
   'needs_review',
   'confirmed',
   'notified',
   'disputed',
+  'appealed',
   'paid',
   'dismissed',
   'new',

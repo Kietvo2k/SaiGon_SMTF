@@ -4,6 +4,8 @@ import { MapPin } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
+import { useDataMode } from '@/lib/backend';
+import { DataModeBanner } from '@/components/DataModeBanner';
 import {
   createSampleCitizenAdapter,
   type CitizenDashboardData,
@@ -26,6 +28,7 @@ const TABS: readonly { key: Tab; labelKey: string }[] = [
 
 export function CitizenApp() {
   const { t, lang } = useT();
+  const mode = useDataMode();
   const [tab, setTab] = useState<Tab>('profile');
   const sampleAdapter = useMemo(() => createSampleCitizenAdapter(), []);
   const [profiles, setProfiles] = useState<CitizenProfileSummary[]>([]);
@@ -34,7 +37,13 @@ export function CitizenApp() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
+  // Có máy chủ thì hồ sơ thật nằm ở tab tài khoản; hồ sơ mẫu chỉ còn ở chế độ "Dữ liệu mẫu".
   useEffect(() => {
+    if (mode === 'firebase') setTab(current => (current === 'profile' ? 'account' : current));
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode !== 'sample') return undefined;
     let alive = true;
     sampleAdapter.listProfiles()
       .then(list => {
@@ -48,10 +57,10 @@ export function CitizenApp() {
     return () => {
       alive = false;
     };
-  }, [sampleAdapter]);
+  }, [sampleAdapter, mode]);
 
   useEffect(() => {
-    if (!selectedProfileId) return undefined;
+    if (mode !== 'sample' || !selectedProfileId) return undefined;
     let alive = true;
     setLoading(true);
     setError(null);
@@ -69,7 +78,7 @@ export function CitizenApp() {
     return () => {
       alive = false;
     };
-  }, [sampleAdapter, selectedProfileId]);
+  }, [sampleAdapter, selectedProfileId, mode]);
 
   const selectProfile = (id: string) => {
     if (id === selectedProfileId) return;
@@ -77,6 +86,8 @@ export function CitizenApp() {
     setLoading(true);
     setSelectedProfileId(id);
   };
+
+  const visibleTabs = mode === 'firebase' ? TABS.filter(item => item.key !== 'profile') : TABS;
 
   return (
     <section className="mx-auto w-full max-w-5xl space-y-4 py-1 sm:py-2">
@@ -93,12 +104,14 @@ export function CitizenApp() {
         </Button>
       </div>
 
+      <DataModeBanner mode={mode} />
+
       <div
         role="tablist"
         aria-label={t('citizen.tabs.label')}
-        className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 sm:grid-cols-4"
+        className={cn('grid grid-cols-2 gap-1 rounded-lg bg-muted p-1', visibleTabs.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4')}
       >
-        {TABS.map(item => {
+        {visibleTabs.map(item => {
           const active = tab === item.key;
           return (
             <button
@@ -127,7 +140,7 @@ export function CitizenApp() {
         role="tabpanel"
         aria-labelledby={`citizen-tab-${tab}`}
       >
-        {tab === 'profile' && (
+        {tab === 'profile' && mode === 'sample' && (
           <div className="space-y-4">
             {error != null && (
               <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
@@ -155,7 +168,12 @@ export function CitizenApp() {
         )}
         {tab === 'lookup' && <LookupPanel />}
         {tab === 'alerts' && <AlertsPanel />}
-        {tab === 'account' && <AccountSection />}
+        {tab === 'account' && mode === 'firebase' && <AccountSection />}
+        {tab === 'account' && mode !== 'firebase' && (
+          <p className="rounded-lg border bg-card px-3 py-2 text-sm text-muted-foreground" role="status">
+            {mode === 'checking' ? t('mode.checking') : t('citizen.account.needsServer')}
+          </p>
+        )}
       </div>
     </section>
   );

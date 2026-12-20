@@ -2,7 +2,7 @@
 // đăng ký cán bộ -> chờ duyệt -> quản trị duyệt/từ chối.
 // Mọi component chỉ nói chuyện với OfficerDataPort / AdminPort để sau này thay bằng
 // TrafficTransport (luồng sự kiện, không polling) + Vercel Function mà không sửa giao diện.
-// Giai đoạn này: adapter API gọi API cũ qua lib/api.ts; ngoài ra có kho mẫu cục bộ cho trình diễn và test.
+// Chế độ Firebase nằm ở data/officer-firebase.ts; tệp này giữ kiểu, luật vòng đời và kho mẫu cục bộ cho trình diễn và test.
 // Không chép hằng số dùng chung: mã vi phạm, nhãn, mức phạt, điểm GPLX, vai trò, VMS đọc từ shared/catalog.
 
 import {
@@ -27,13 +27,7 @@ import {
   type ScenarioChoice,
 } from '../lib/controls';
 import { countByStatus } from '@smtf/shared/rules';
-import {
-  errorMessage as apiErrorMessage,
-  login as apiLogin,
-  makeApi,
-  type Api,
-} from '../lib/api';
-import { connectSmartWs, type WsMessage } from '../lib/ws';
+import { errorMessage as apiErrorMessage } from '../lib/api';
 import type {
   AuditRow,
   ControlsState,
@@ -135,7 +129,7 @@ export type OfficerEvent =
 export type OfficerEventListener = (event: OfficerEvent) => void;
 
 export interface OfficerDataPort {
-  readonly kind: 'api' | 'local' | 'sample';
+  readonly kind: 'api' | 'local' | 'sample';   // 'api' = Firebase + Vercel Function
   getMe(): Promise<OfficerAccount>;
   getKpi(): Promise<Kpi>;
   listViolations(query: ViolationQuery): Promise<Page<OfficerViolation>>;
@@ -1160,170 +1154,14 @@ export function createLocalOfficerAdapter(uid: string): OfficerDataPort {
   return port;
 }
 
-// ---------- Adapter API cũ (qua lib/api.ts) ----------
-
-export async function loginOfficerWithApi(username: string, password: string): Promise<{ token: string; role: string }> {
-  const body = await apiLogin(username, password);
-  return { token: body.access_token, role: body.role };
-}
+// ---------- Lỗi và nhãn ----------
 
 function apiErrorText(error: unknown): string {
   return apiErrorMessage(error);
 }
 
-function mapWsEvent(msg: WsMessage): OfficerEvent | null {
-  if (msg.event === 'violation.created' || msg.event === 'violation.updated') return { type: 'violation.updated' };
-  if (msg.event === 'complaint.updated') return { type: 'complaint.updated' };
-  if (msg.event === 'kpi.update') return { type: 'kpi.updated', kpi: (msg.data ?? {}) as Kpi };
-  return null;
-}
-
-export function createApiOfficerAdapter(token: string | null, onUnauthorized?: () => void): OfficerDataPort {
-  const api: Api = makeApi(token, onUnauthorized);
-
-  // TODO(M1-TRANSPORT): thay WebSocket cũ bằng TrafficTransport (snapshot + sự kiện seq + resync).
-  // Adapter cũ chưa có sự kiện cho điều khiển/VMS nên giao diện làm mới khi đổi tab hoặc khi tab hiện lại,
-  // không còn các bộ đếm polling 5/15/30 giây.
-  return {
-    kind: 'api',
-
-    async getMe(): Promise<OfficerAccount> {
-      const me = await api.get<Me>('/auth/me');
-      return {
-        uid: String(me.id),
-        username: me.username,
-        displayName: me.display_name || me.username,
-        role: me.role,
-        status: 'active'
-      };
-    },
-
-    async getKpi(): Promise<Kpi> {
-      return api.get<Kpi>('/officer/kpi');
-    },
-
-    async listViolations(query: ViolationQuery): Promise<Page<OfficerViolation>> {
-      const page = query.page ?? 1;
-      const pageSize = query.pageSize ?? 50;
-      const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
-      if (query.status && query.status !== 'all') qs.set('status', query.status);
-      const result = await api.get<Page<OfficerViolation>>(`/officer/violations?${qs.toString()}`);
-      return { items: result.items ?? [], total: result.total ?? 0, page: result.page ?? page };
-    },
-
-    async transitionViolation(
-      id: string,
-      action: ViolationAction,
-      options: { fromStatus: string; note?: string }
-    ): Promise<{ status: string }> {
-      if (!actionAllowed(action, options.fromStatus)) {
-        throw new OfficerDataError(
-          'INVALID_TRANSITION',
-          `Không thể chuyển vi phạm từ ${options.fromStatus} bằng thao tác ${action}.`
-        );
-      }
-      // TODO(M1-FUNCTIONS): chuyển trạng thái nhạy cảm qua Vercel Function / TrafficTransport.
-      const response = await api.post<{ status?: string }>(
-        `/officer/violations/${encodeURIComponent(id)}/${action}`,
-        { note: options.note ?? defaultActionNote(action) }
-      );
-      return { status: response?.status ?? targetStatusForAction(action) };
-    },
-
-    async listComplaints(query: ComplaintQuery): Promise<Page<OfficerComplaint>> {
-      const page = query.page ?? 1;
-      const pageSize = query.pageSize ?? 20;
-      const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
-      if (query.status && query.status !== 'all') qs.set('status', query.status);
-      const result = await api.get<Page<OfficerComplaint>>(`/officer/complaints?${qs.toString()}`);
-      return { items: result.items ?? [], total: result.total ?? 0, page: result.page ?? page };
-    },
-
-    async resolveComplaint(id: string, resolution: ComplaintResolution, note: string): Promise<void> {
-      const cleanNote = String(note ?? '').trim();
-      if (!cleanNote) throw new OfficerDataError('NOTE_REQUIRED', 'Vui lòng nhập lý do xử lý.');
-      if (resolution !== 'confirm' && resolution !== 'dismiss') {
-        throw new OfficerDataError('VALIDATION', 'Kết quả xử lý không hợp lệ.');
-      }
-      await api.post(`/officer/complaints/${encodeURIComponent(id)}/resolve`, {
-        action: resolution,
-        note: cleanNote
-      });
-    },
-
-    async getStats(range: StatsRange): Promise<Stats> {
-      const qs = new URLSearchParams();
-      if (range.from) qs.set('from', range.from);
-      if (range.to) qs.set('to', range.to);
-      return api.get<Stats>(`/officer/stats?${qs.toString()}`);
-    },
-
-    async getControlsState(): Promise<ControlsState> {
-      return api.get<ControlsState>('/officer/controls/state');
-    },
-
-    async setSignalMode(mode: SignalMode): Promise<void> {
-      if (mode !== 'fixed' && mode !== 'smart') throw new OfficerDataError('VALIDATION', 'Chế độ đèn không hợp lệ.');
-      await api.post('/officer/controls/signal-mode', { mode });
-    },
-
-    async overrideSignal(input: SignalOverrideInput): Promise<void> {
-      if (input.group !== null) validateOverrideDuration(input.duration_s);
-      const body = {
-        node_id: input.node_id,
-        group: input.group,
-        duration_s: input.group === null ? Math.min(OVERRIDE_MAX_S, Math.max(OVERRIDE_MIN_S, input.duration_s || OVERRIDE_MIN_S)) : input.duration_s,
-        reason: (input.reason ?? '').trim()
-      };
-      await api.post('/officer/controls/signal-override', body);
-    },
-
-    async runScenario(choice: ScenarioChoice, params?: { kind?: string }): Promise<void> {
-      await api.post('/officer/controls/scenario', {
-        scenario: choice,
-        params: choice === 'priority-run' ? { kind: params?.kind ?? 'ambulance' } : {}
-      });
-    },
-
-    async getVms(): Promise<VmsItem[]> {
-      const result = await api.get<{ items: VmsItem[] }>('/officer/vms');
-      return result.items ?? [];
-    },
-
-    async saveVms(vmsId: string, input: VmsSaveInput): Promise<void> {
-      const { text, mode } = validateVmsInput(input);
-      await api.put(`/officer/vms/${encodeURIComponent(vmsId)}`, { text, mode });
-    },
-
-    async listAudit(query: AuditQuery): Promise<Page<AuditRow>> {
-      const qs = new URLSearchParams({ limit: String(query.limit ?? 100) });
-      if (query.targetId?.trim()) qs.set('target_id', query.targetId.trim());
-      const result = await api.get<Page<AuditRow>>(`/officer/audit?${qs.toString()}`);
-      return { items: result.items ?? [], total: result.total ?? 0, page: result.page ?? 1 };
-    },
-
-    async listOfficerApplications(): Promise<OfficerApplication[]> {
-      // TODO(M1-FUNCTIONS): đổi sang GET /api/officers?status=pending.
-      return listOfficerApplicationsLocal();
-    },
-
-    async decideOfficerApplication(uid: string, decision: OfficerDecision): Promise<OfficerApplication> {
-      // TODO(M1-FUNCTIONS): đổi sang POST /api/officers/:uid/approve (và /reject) qua Vercel Function.
-      return decideOfficerApplicationLocal(uid, decision);
-    },
-
-    subscribe(listener: OfficerEventListener): () => void {
-      const stop = connectSmartWs(token ?? '', (msg: WsMessage) => {
-        const event = mapWsEvent(msg);
-        if (event) listener(event);
-      });
-      return stop;
-    }
-  };
-}
-
 export function createAdminPort(): AdminPort {
-  // TODO(M1-FUNCTIONS): thay sổ cục bộ bằng GET /api/officers?status=pending và POST /api/officers/:uid/approve.
+  // Chế độ "Dữ liệu mẫu": sổ cục bộ. Chế độ Firebase dùng createFirebaseAdminPort (data/officer-firebase.ts).
   return {
     async listOfficerApplications(): Promise<OfficerApplication[]> {
       return listOfficerApplicationsLocal();
