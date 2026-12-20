@@ -30,6 +30,36 @@
       "name": "Hàng Xanh × Xô Viết Nghệ Tĩnh",
       "offsetS": 32,
       "junctionIds": ["HX-06"]
+    },
+    {
+      "id": "Bac-01",
+      "name": "Phan Đăng Lưu × Lê Quang Định",
+      "offsetS": 40,
+      "junctionIds": ["BC-01", "BC-02"]
+    },
+    {
+      "id": "Bac-02",
+      "name": "Ung Văn Khiêm × Nguyễn Gia Trí",
+      "offsetS": 48,
+      "junctionIds": ["BC-03"]
+    },
+    {
+      "id": "Bac-03",
+      "name": "Ung Văn Khiêm × Nguyễn Văn Thương",
+      "offsetS": 56,
+      "junctionIds": ["BC-04"]
+    },
+    {
+      "id": "Bac-04",
+      "name": "Điện Biên Phủ × Nguyễn Văn Thương",
+      "offsetS": 64,
+      "junctionIds": ["BC-05"]
+    },
+    {
+      "id": "Bac-05",
+      "name": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+      "offsetS": 72,
+      "junctionIds": ["BC-06"]
     }
   ],
   "junctions": [
@@ -116,6 +146,90 @@
       "hasVms": false,
       "restrictedLeftTurn": false,
       "signal": { "groupAxisDeg": 171.4, "offsetS": 32 }
+    },
+    {
+      "id": "BC-01",
+      "name": "Phan Đăng Lưu × Lê Quang Định",
+      "shortName": "Phan Đăng Lưu × Lê Quang Định",
+      "prefix": "BC",
+      "osmId": 12310895540,
+      "x": -1423,
+      "z": -2621,
+      "clusterId": "Bac-01",
+      "cameraIds": ["CAM-BC-001"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 154.9, "offsetS": 40 }
+    },
+    {
+      "id": "BC-02",
+      "name": "Phan Đăng Lưu × Lê Quang Định",
+      "shortName": "Phan Đăng Lưu × Lê Quang Định",
+      "prefix": "BC",
+      "osmId": 2351201590,
+      "x": -1414,
+      "z": -2625,
+      "clusterId": "Bac-01",
+      "cameraIds": [],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 156.4, "offsetS": 40 }
+    },
+    {
+      "id": "BC-03",
+      "name": "Ung Văn Khiêm × Nguyễn Gia Trí",
+      "shortName": "Ung Văn Khiêm × Nguyễn Gia Trí",
+      "prefix": "BC",
+      "osmId": 366376129,
+      "x": 532,
+      "z": -3165,
+      "clusterId": "Bac-02",
+      "cameraIds": ["CAM-BC-002"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 15.7, "offsetS": 48 }
+    },
+    {
+      "id": "BC-04",
+      "name": "Ung Văn Khiêm × Nguyễn Văn Thương",
+      "shortName": "Ung Văn Khiêm × Nguyễn Văn Thương",
+      "prefix": "BC",
+      "osmId": 366416151,
+      "x": 1116,
+      "z": -2731,
+      "clusterId": "Bac-03",
+      "cameraIds": ["CAM-BC-003"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 58.5, "offsetS": 56 }
+    },
+    {
+      "id": "BC-05",
+      "name": "Điện Biên Phủ × Nguyễn Văn Thương",
+      "shortName": "Điện Biên Phủ × Nguyễn Văn Thương",
+      "prefix": "BC",
+      "osmId": 7975327079,
+      "x": 706,
+      "z": -2303,
+      "clusterId": "Bac-04",
+      "cameraIds": ["CAM-BC-004"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 26.8, "offsetS": 64 }
+    },
+    {
+      "id": "BC-06",
+      "name": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+      "shortName": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+      "prefix": "BC",
+      "osmId": 2028465981,
+      "x": 935,
+      "z": -2112,
+      "clusterId": "Bac-05",
+      "cameraIds": ["CAM-BC-005"],
+      "hasVms": false,
+      "restrictedLeftTurn": false,
+      "signal": { "groupAxisDeg": 24.2, "offsetS": 72 }
     }
   ]
 }

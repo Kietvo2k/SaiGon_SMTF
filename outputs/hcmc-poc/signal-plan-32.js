@@ -13,14 +13,16 @@ export const SIGNAL_PLAN_32_VERSION = 'signal-plan-32a';
 
 export function buildSignalPlan32({ graph, nodeMap }) {
   const index = new Map(graph.nodes.map((n, i) => [n.id, i]));
-  const rowByOsm = new Map(SIGNAL_PLAN_32.map(r => [r.osm_id, r]));
   const metaByOsm = new Map(nodeMap.map(m => [m.osm_id, m]));
+  // Chỉ dựng kế hoạch cho nút có trong nodeMap: fixture di sản (6 nút HX) giữ 6 nút/5 cụm,
+  // 3D app=smart truyền NODE_MAP_32 đầy đủ (12 nút, gồm 5 cụm Bac-01..05) nên có đủ 10 cụm.
+  const planRows = SIGNAL_PLAN_32.filter(row => metaByOsm.has(row.osm_id));
+  const rowByOsm = new Map(planRows.map(r => [r.osm_id, r]));
   const signalNodes = [], offset = new Map();
   // Cụm gom THEO node_map (cluster_id), không theo khoảng cách hình học.
   const clusters = [];
-  for (const row of SIGNAL_PLAN_32) {
+  for (const row of planRows) {
     const meta = metaByOsm.get(row.osm_id);
-    if (!meta) throw new Error(`node_map.json thiếu osm_id ${row.osm_id}`);
     let cluster = clusters.find(c => c.cluster_id === meta.cluster_id);
     if (!cluster) {
       cluster = { cluster_id: meta.cluster_id, name: row.name || row.node_id, nodeIds: [], offset_s: row.offset_s };

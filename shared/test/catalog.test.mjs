@@ -176,3 +176,79 @@ test('tên nút lấy từ node_map (đã đổi ∩ sang ×), tên ngắn 3D l�
   const restricted = catalog.junctions.junctions.filter(j => j.restrictedLeftTurn).map(j => j.id);
   assert.deepEqual(restricted, ['HX-04']);
 });
+
+const BAC_CLUSTERS = [
+  { id: 'Bac-01', name: 'Phan Đăng Lưu × Lê Quang Định', osm: [12310895540, 2351201590] },
+  { id: 'Bac-02', name: 'Ung Văn Khiêm × Nguyễn Gia Trí', osm: [366376129] },
+  { id: 'Bac-03', name: 'Ung Văn Khiêm × Nguyễn Văn Thương', osm: [366416151] },
+  { id: 'Bac-04', name: 'Điện Biên Phủ × Nguyễn Văn Thương', osm: [7975327079] },
+  { id: 'Bac-05', name: 'Điện Biên Phủ × Nguyễn Hữu Cảnh', osm: [2028465981] }
+];
+
+const ROAD_GRAPH = JSON.parse(readFileSync(fileURLToPath(new URL('../../outputs/hcmc-poc/data/road-graph-31.json', import.meta.url)), 'utf8'));
+
+test('năm cụm Bac-01..05 đúng OSM ID đặc tả SIM-01, giữ nguyên HX-C1..C5', () => {
+  const clusters = new Map(catalog.junctions.clusters.map(c => [c.id, c]));
+  const junctions = new Map(catalog.junctions.junctions.map(j => [j.id, j]));
+  assert.deepEqual(catalog.junctions.clusters.slice(0, 5).map(c => c.id), ['HX-C1', 'HX-C2', 'HX-C3', 'HX-C4', 'HX-C5']);
+  for (const expected of BAC_CLUSTERS) {
+    const cluster = clusters.get(expected.id);
+    assert.ok(cluster, `thiếu cụm ${expected.id}`);
+    assert.equal(cluster.name, expected.name, expected.id);
+    const members = cluster.junctionIds.map(jid => junctions.get(jid)).filter(Boolean);
+    assert.equal(members.length, cluster.junctionIds.length, `${expected.id} trỏ nút lạ`);
+    assert.deepEqual(members.map(j => j.osmId).sort((a, b) => a - b), [...expected.osm].sort((a, b) => a - b), expected.id);
+    for (const j of members) {
+      assert.equal(j.clusterId, expected.id, j.id);
+      assert.equal(j.signal.offsetS, cluster.offsetS, j.id);
+      assert.equal(j.name, expected.name, j.id);
+    }
+  }
+});
+
+test('mỗi cụm Bac có ít nhất một camera mới, ID theo quy ước; giữ đủ 10 camera HX', () => {
+  const legacy = catalog.cameras.cameras.filter(c => c.camera_id.startsWith('CAM-HX-'));
+  assert.equal(legacy.length, 10);
+  for (const id of ['CAM-HX-001', 'CAM-HX-005', 'CAM-HX-010']) assert.ok(legacy.some(c => c.camera_id === id), id);
+  const cameras = catalog.cameras.cameras.filter(c => /^CAM-BC-[0-9]{3}$/.test(c.camera_id));
+  assert.equal(cameras.length, 5);
+  assert.equal(new Set(cameras.map(c => c.camera_id)).size, cameras.length, 'camera_id trùng');
+  const clusters = new Map(catalog.junctions.clusters.map(c => [c.id, c]));
+  const junctions = new Map(catalog.junctions.junctions.map(j => [j.id, j]));
+  for (const expected of BAC_CLUSTERS) {
+    const cluster = clusters.get(expected.id);
+    const cams = cameras.filter(c => cluster.junctionIds.includes(c.junction_id));
+    assert.ok(cams.length >= 1, `cụm ${expected.id} thiếu camera mới`);
+    for (const cam of cams) {
+      const j = junctions.get(cam.junction_id);
+      assert.ok(j, `${cam.camera_id} trỏ nút lạ ${cam.junction_id}`);
+      assert.ok(j.cameraIds.includes(cam.camera_id), `${cam.camera_id} thiếu trong cameraIds của ${j.id}`);
+    }
+  }
+});
+
+test('toạ độ nút Bac lấy từ road graph (làm tròn mét); camera mới hướng vào nút', () => {
+  const graphNodes = new Map(ROAD_GRAPH.nodes.map(n => [n.id, n]));
+  const junctions = new Map(catalog.junctions.junctions.map(j => [j.id, j]));
+  const bacClusterIds = new Set(BAC_CLUSTERS.map(c => c.id));
+  const bacJunctions = catalog.junctions.junctions.filter(j => bacClusterIds.has(j.clusterId));
+  assert.equal(bacJunctions.length, 6);
+  for (const j of bacJunctions) {
+    const node = graphNodes.get(j.osmId);
+    assert.ok(node, `${j.id} thiếu OSM ${j.osmId} trong road graph`);
+    assert.equal(j.x, Math.round(node.x), `${j.id} x lệch road graph`);
+    assert.equal(j.z, Math.round(node.z), `${j.id} z lệch road graph`);
+    assert.ok(j.signal.groupAxisDeg >= 0 && j.signal.groupAxisDeg <= 180, `${j.id} groupAxisDeg`);
+  }
+  const cameras = catalog.cameras.cameras.filter(c => c.camera_id.startsWith('CAM-BC-'));
+  for (const cam of cameras) {
+    const j = junctions.get(cam.junction_id);
+    assert.ok(j, cam.camera_id);
+    const dist = Math.hypot(cam.x - j.x, cam.z - j.z);
+    assert.ok(dist >= 15 && dist <= 50, `${cam.camera_id} cách nút ${dist.toFixed(1)} m`);
+    const want = ((Math.atan2(j.z - cam.z, j.x - cam.x) * 180) / Math.PI + 360) % 360;
+    const diff = Math.abs(((cam.yaw_deg - want + 540) % 360) - 180);
+    assert.ok(diff <= 0.15, `${cam.camera_id} yaw ${cam.yaw_deg} lệch hướng vào nút ${want.toFixed(1)} (${diff.toFixed(2)}°)`);
+    assert.ok(cam.label.includes(j.name), cam.camera_id);
+  }
+});

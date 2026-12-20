@@ -137,6 +137,136 @@
           10.801184
         ]
       }
+    },
+    {
+      "type": "Feature",
+      "id": "BC-01",
+      "properties": {
+        "id": "BC-01",
+        "name": "Phan Đăng Lưu × Lê Quang Định",
+        "shortName": "Phan Đăng Lưu × Lê Quang Định",
+        "clusterId": "Bac-01",
+        "cameraIds": [
+          "CAM-BC-001"
+        ],
+        "osmId": 12310895540,
+        "hasVms": false
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.698487,
+          10.802704
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "BC-02",
+      "properties": {
+        "id": "BC-02",
+        "name": "Phan Đăng Lưu × Lê Quang Định",
+        "shortName": "Phan Đăng Lưu × Lê Quang Định",
+        "clusterId": "Bac-01",
+        "cameraIds": [],
+        "osmId": 2351201590,
+        "hasVms": false
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.69857,
+          10.80274
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "BC-03",
+      "properties": {
+        "id": "BC-03",
+        "name": "Ung Văn Khiêm × Nguyễn Gia Trí",
+        "shortName": "Ung Văn Khiêm × Nguyễn Gia Trí",
+        "clusterId": "Bac-02",
+        "cameraIds": [
+          "CAM-BC-002"
+        ],
+        "osmId": 366376129,
+        "hasVms": false
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.716365,
+          10.807623
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "BC-04",
+      "properties": {
+        "id": "BC-04",
+        "name": "Ung Văn Khiêm × Nguyễn Văn Thương",
+        "shortName": "Ung Văn Khiêm × Nguyễn Văn Thương",
+        "clusterId": "Bac-03",
+        "cameraIds": [
+          "CAM-BC-003"
+        ],
+        "osmId": 366416151,
+        "hasVms": false
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.721705,
+          10.803698
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "BC-05",
+      "properties": {
+        "id": "BC-05",
+        "name": "Điện Biên Phủ × Nguyễn Văn Thương",
+        "shortName": "Điện Biên Phủ × Nguyễn Văn Thương",
+        "clusterId": "Bac-04",
+        "cameraIds": [
+          "CAM-BC-004"
+        ],
+        "osmId": 7975327079,
+        "hasVms": false
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.717956,
+          10.799828
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "BC-06",
+      "properties": {
+        "id": "BC-06",
+        "name": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+        "shortName": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+        "clusterId": "Bac-05",
+        "cameraIds": [
+          "CAM-BC-005"
+        ],
+        "osmId": 2028465981,
+        "hasVms": false
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.72005,
+          10.7981
+        ]
+      }
     }
   ]
 }

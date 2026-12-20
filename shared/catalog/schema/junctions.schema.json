@@ -24,7 +24,7 @@
       "required": ["id", "name", "offsetS", "junctionIds"],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string", "pattern": "^[A-Z]{2}-C[0-9]+$" },
+        "id": { "type": "string", "pattern": "^(?:[A-Z]{2}-C[0-9]+|Bac-[0-9]{2})$" },
         "name": { "type": "string", "minLength": 1 },
         "offsetS": { "type": "number", "minimum": 0 },
         "junctionIds": {
@@ -59,7 +59,7 @@
         "osmId": { "type": "integer", "minimum": 1 },
         "x": { "type": "number" },
         "z": { "type": "number" },
-        "clusterId": { "type": "string", "pattern": "^[A-Z]{2}-C[0-9]+$" },
+        "clusterId": { "type": "string", "pattern": "^(?:[A-Z]{2}-C[0-9]+|Bac-[0-9]{2})$" },
         "cameraIds": {
           "type": "array",
           "uniqueItems": true,

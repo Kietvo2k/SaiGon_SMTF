@@ -1,5 +1,5 @@
 // TỆP SINH TỰ ĐỘNG — sửa shared/catalog rồi chạy npm run gen:catalog
-// Nguồn: shared/catalog/version.json (phiên bản 3, 2026-12-20). Không sửa tay.
+// Nguồn: shared/catalog/version.json (phiên bản 4, 2026-12-20). Không sửa tay.
 // ESM thuần cho 3D (outputs/hcmc-poc), không bundler.
 
 const __freeze = value => {
@@ -10,7 +10,7 @@ const __freeze = value => {
   return value;
 };
 
-export const CATALOG_VERSION = 3;
+export const CATALOG_VERSION = 4;
 export const CATALOG_UPDATED_AT = "2026-12-20";
 export const JUNCTION_NAME_SEPARATOR = "×";
 export const CLUSTERS = __freeze([
@@ -53,6 +53,47 @@ export const CLUSTERS = __freeze([
     "offsetS": 32,
     "junctionIds": [
       "HX-06"
+    ]
+  },
+  {
+    "id": "Bac-01",
+    "name": "Phan Đăng Lưu × Lê Quang Định",
+    "offsetS": 40,
+    "junctionIds": [
+      "BC-01",
+      "BC-02"
+    ]
+  },
+  {
+    "id": "Bac-02",
+    "name": "Ung Văn Khiêm × Nguyễn Gia Trí",
+    "offsetS": 48,
+    "junctionIds": [
+      "BC-03"
+    ]
+  },
+  {
+    "id": "Bac-03",
+    "name": "Ung Văn Khiêm × Nguyễn Văn Thương",
+    "offsetS": 56,
+    "junctionIds": [
+      "BC-04"
+    ]
+  },
+  {
+    "id": "Bac-04",
+    "name": "Điện Biên Phủ × Nguyễn Văn Thương",
+    "offsetS": 64,
+    "junctionIds": [
+      "BC-05"
+    ]
+  },
+  {
+    "id": "Bac-05",
+    "name": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+    "offsetS": 72,
+    "junctionIds": [
+      "BC-06"
     ]
   }
 ]);
@@ -174,6 +215,118 @@ export const JUNCTIONS = __freeze([
       "groupAxisDeg": 171.4,
       "offsetS": 32
     }
+  },
+  {
+    "id": "BC-01",
+    "name": "Phan Đăng Lưu × Lê Quang Định",
+    "shortName": "Phan Đăng Lưu × Lê Quang Định",
+    "prefix": "BC",
+    "osmId": 12310895540,
+    "x": -1423,
+    "z": -2621,
+    "clusterId": "Bac-01",
+    "cameraIds": [
+      "CAM-BC-001"
+    ],
+    "hasVms": false,
+    "restrictedLeftTurn": false,
+    "signal": {
+      "groupAxisDeg": 154.9,
+      "offsetS": 40
+    }
+  },
+  {
+    "id": "BC-02",
+    "name": "Phan Đăng Lưu × Lê Quang Định",
+    "shortName": "Phan Đăng Lưu × Lê Quang Định",
+    "prefix": "BC",
+    "osmId": 2351201590,
+    "x": -1414,
+    "z": -2625,
+    "clusterId": "Bac-01",
+    "cameraIds": [],
+    "hasVms": false,
+    "restrictedLeftTurn": false,
+    "signal": {
+      "groupAxisDeg": 156.4,
+      "offsetS": 40
+    }
+  },
+  {
+    "id": "BC-03",
+    "name": "Ung Văn Khiêm × Nguyễn Gia Trí",
+    "shortName": "Ung Văn Khiêm × Nguyễn Gia Trí",
+    "prefix": "BC",
+    "osmId": 366376129,
+    "x": 532,
+    "z": -3165,
+    "clusterId": "Bac-02",
+    "cameraIds": [
+      "CAM-BC-002"
+    ],
+    "hasVms": false,
+    "restrictedLeftTurn": false,
+    "signal": {
+      "groupAxisDeg": 15.7,
+      "offsetS": 48
+    }
+  },
+  {
+    "id": "BC-04",
+    "name": "Ung Văn Khiêm × Nguyễn Văn Thương",
+    "shortName": "Ung Văn Khiêm × Nguyễn Văn Thương",
+    "prefix": "BC",
+    "osmId": 366416151,
+    "x": 1116,
+    "z": -2731,
+    "clusterId": "Bac-03",
+    "cameraIds": [
+      "CAM-BC-003"
+    ],
+    "hasVms": false,
+    "restrictedLeftTurn": false,
+    "signal": {
+      "groupAxisDeg": 58.5,
+      "offsetS": 56
+    }
+  },
+  {
+    "id": "BC-05",
+    "name": "Điện Biên Phủ × Nguyễn Văn Thương",
+    "shortName": "Điện Biên Phủ × Nguyễn Văn Thương",
+    "prefix": "BC",
+    "osmId": 7975327079,
+    "x": 706,
+    "z": -2303,
+    "clusterId": "Bac-04",
+    "cameraIds": [
+      "CAM-BC-004"
+    ],
+    "hasVms": false,
+    "restrictedLeftTurn": false,
+    "signal": {
+      "groupAxisDeg": 26.8,
+      "offsetS": 64
+    }
+  },
+  {
+    "id": "BC-06",
+    "name": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+    "shortName": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+    "prefix": "BC",
+    "osmId": 2028465981,
+    "x": 935,
+    "z": -2112,
+    "clusterId": "Bac-05",
+    "cameraIds": [
+      "CAM-BC-005"
+    ],
+    "hasVms": false,
+    "restrictedLeftTurn": false,
+    "signal": {
+      "groupAxisDeg": 24.2,
+      "offsetS": 72
+    }
   }
 ]);
 export const RESTRICTED_NODE_IDS = __freeze([
@@ -221,6 +374,48 @@ export const SIGNAL_PLAN_32 = __freeze([
     "group_axis_deg": 171.4,
     "offset_s": 32,
     "name": "Hàng Xanh × Xô Viết Nghệ Tĩnh"
+  },
+  {
+    "node_id": "BC-01",
+    "osm_id": 12310895540,
+    "group_axis_deg": 154.9,
+    "offset_s": 40,
+    "name": "Phan Đăng Lưu × Lê Quang Định"
+  },
+  {
+    "node_id": "BC-02",
+    "osm_id": 2351201590,
+    "group_axis_deg": 156.4,
+    "offset_s": 40,
+    "name": "Phan Đăng Lưu × Lê Quang Định"
+  },
+  {
+    "node_id": "BC-03",
+    "osm_id": 366376129,
+    "group_axis_deg": 15.7,
+    "offset_s": 48,
+    "name": "Ung Văn Khiêm × Nguyễn Gia Trí"
+  },
+  {
+    "node_id": "BC-04",
+    "osm_id": 366416151,
+    "group_axis_deg": 58.5,
+    "offset_s": 56,
+    "name": "Ung Văn Khiêm × Nguyễn Văn Thương"
+  },
+  {
+    "node_id": "BC-05",
+    "osm_id": 7975327079,
+    "group_axis_deg": 26.8,
+    "offset_s": 64,
+    "name": "Điện Biên Phủ × Nguyễn Văn Thương"
+  },
+  {
+    "node_id": "BC-06",
+    "osm_id": 2028465981,
+    "group_axis_deg": 24.2,
+    "offset_s": 72,
+    "name": "Điện Biên Phủ × Nguyễn Hữu Cảnh"
   }
 ]);
 export const CAMERAS = __freeze([
@@ -343,6 +538,66 @@ export const CAMERAS = __freeze([
     "fov_deg": 68,
     "range_m": 80,
     "label": "Đinh Bộ Lĩnh × Điện Biên Phủ · hướng về Điện Biên Phủ phía Nam"
+  },
+  {
+    "camera_id": "CAM-BC-001",
+    "junction_id": "BC-01",
+    "x": -1450,
+    "z": -2608,
+    "height_m": 11,
+    "yaw_deg": 334.3,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Phan Đăng Lưu × Lê Quang Định · hướng vào nút giao"
+  },
+  {
+    "camera_id": "CAM-BC-002",
+    "junction_id": "BC-03",
+    "x": 561,
+    "z": -3157,
+    "height_m": 11,
+    "yaw_deg": 195.4,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Ung Văn Khiêm × Nguyễn Gia Trí · hướng vào nút giao"
+  },
+  {
+    "camera_id": "CAM-BC-003",
+    "junction_id": "BC-04",
+    "x": 1131,
+    "z": -2706,
+    "height_m": 11,
+    "yaw_deg": 239,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Ung Văn Khiêm × Nguyễn Văn Thương · hướng vào nút giao"
+  },
+  {
+    "camera_id": "CAM-BC-004",
+    "junction_id": "BC-05",
+    "x": 732,
+    "z": -2290,
+    "height_m": 11,
+    "yaw_deg": 206.6,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Điện Biên Phủ × Nguyễn Văn Thương · hướng vào nút giao"
+  },
+  {
+    "camera_id": "CAM-BC-005",
+    "junction_id": "BC-06",
+    "x": 963,
+    "z": -2100,
+    "height_m": 11,
+    "yaw_deg": 203.2,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Điện Biên Phủ × Nguyễn Hữu Cảnh · hướng vào nút giao"
   }
 ]);
 export const CAMERAS_32 = __freeze([
@@ -475,6 +730,71 @@ export const CAMERAS_32 = __freeze([
     "range_m": 80,
     "label": "Đinh Bộ Lĩnh × Điện Biên Phủ · hướng về Điện Biên Phủ phía Nam",
     "node_id": "HX-05"
+  },
+  {
+    "camera_id": "CAM-BC-001",
+    "junction_id": "BC-01",
+    "x": -1450,
+    "z": -2608,
+    "height_m": 11,
+    "yaw_deg": 334.3,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Phan Đăng Lưu × Lê Quang Định · hướng vào nút giao",
+    "node_id": "BC-01"
+  },
+  {
+    "camera_id": "CAM-BC-002",
+    "junction_id": "BC-03",
+    "x": 561,
+    "z": -3157,
+    "height_m": 11,
+    "yaw_deg": 195.4,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Ung Văn Khiêm × Nguyễn Gia Trí · hướng vào nút giao",
+    "node_id": "BC-03"
+  },
+  {
+    "camera_id": "CAM-BC-003",
+    "junction_id": "BC-04",
+    "x": 1131,
+    "z": -2706,
+    "height_m": 11,
+    "yaw_deg": 239,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Ung Văn Khiêm × Nguyễn Văn Thương · hướng vào nút giao",
+    "node_id": "BC-04"
+  },
+  {
+    "camera_id": "CAM-BC-004",
+    "junction_id": "BC-05",
+    "x": 732,
+    "z": -2290,
+    "height_m": 11,
+    "yaw_deg": 206.6,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Điện Biên Phủ × Nguyễn Văn Thương · hướng vào nút giao",
+    "node_id": "BC-05"
+  },
+  {
+    "camera_id": "CAM-BC-005",
+    "junction_id": "BC-06",
+    "x": 963,
+    "z": -2100,
+    "height_m": 11,
+    "yaw_deg": 203.2,
+    "pitch_deg": -26,
+    "fov_deg": 68,
+    "range_m": 80,
+    "label": "Điện Biên Phủ × Nguyễn Hữu Cảnh · hướng vào nút giao",
+    "node_id": "BC-06"
   }
 ]);
 export const NODE_MAP_32 = __freeze([
@@ -542,6 +862,72 @@ export const NODE_MAP_32 = __freeze([
     "z": -2453,
     "cluster_id": "HX-C5",
     "camera_id": "CAM-HX-002",
+    "has_vms": false
+  },
+  {
+    "node_id": "BC-01",
+    "osm_id": 12310895540,
+    "label": "Phan Đăng Lưu × Lê Quang Định",
+    "prefix": "BC",
+    "x": -1423,
+    "z": -2621,
+    "cluster_id": "Bac-01",
+    "camera_id": "CAM-BC-001",
+    "has_vms": false
+  },
+  {
+    "node_id": "BC-02",
+    "osm_id": 2351201590,
+    "label": "Phan Đăng Lưu × Lê Quang Định",
+    "prefix": "BC",
+    "x": -1414,
+    "z": -2625,
+    "cluster_id": "Bac-01",
+    "camera_id": null,
+    "has_vms": false
+  },
+  {
+    "node_id": "BC-03",
+    "osm_id": 366376129,
+    "label": "Ung Văn Khiêm × Nguyễn Gia Trí",
+    "prefix": "BC",
+    "x": 532,
+    "z": -3165,
+    "cluster_id": "Bac-02",
+    "camera_id": "CAM-BC-002",
+    "has_vms": false
+  },
+  {
+    "node_id": "BC-04",
+    "osm_id": 366416151,
+    "label": "Ung Văn Khiêm × Nguyễn Văn Thương",
+    "prefix": "BC",
+    "x": 1116,
+    "z": -2731,
+    "cluster_id": "Bac-03",
+    "camera_id": "CAM-BC-003",
+    "has_vms": false
+  },
+  {
+    "node_id": "BC-05",
+    "osm_id": 7975327079,
+    "label": "Điện Biên Phủ × Nguyễn Văn Thương",
+    "prefix": "BC",
+    "x": 706,
+    "z": -2303,
+    "cluster_id": "Bac-04",
+    "camera_id": "CAM-BC-004",
+    "has_vms": false
+  },
+  {
+    "node_id": "BC-06",
+    "osm_id": 2028465981,
+    "label": "Điện Biên Phủ × Nguyễn Hữu Cảnh",
+    "prefix": "BC",
+    "x": 935,
+    "z": -2112,
+    "cluster_id": "Bac-05",
+    "camera_id": "CAM-BC-005",
     "has_vms": false
   }
 ]);

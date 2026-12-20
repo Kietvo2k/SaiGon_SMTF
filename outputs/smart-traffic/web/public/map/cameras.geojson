@@ -211,6 +211,111 @@
           10.801437
         ]
       }
+    },
+    {
+      "type": "Feature",
+      "id": "CAM-BC-001",
+      "properties": {
+        "camera_id": "CAM-BC-001",
+        "junction_id": "BC-01",
+        "label": "Phan Đăng Lưu × Lê Quang Định · hướng vào nút giao",
+        "height_m": 11,
+        "yaw_deg": 334.3,
+        "pitch_deg": -26,
+        "fov_deg": 68,
+        "range_m": 80
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.698241,
+          10.802586
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "CAM-BC-002",
+      "properties": {
+        "camera_id": "CAM-BC-002",
+        "junction_id": "BC-03",
+        "label": "Ung Văn Khiêm × Nguyễn Gia Trí · hướng vào nút giao",
+        "height_m": 11,
+        "yaw_deg": 195.4,
+        "pitch_deg": -26,
+        "fov_deg": 68,
+        "range_m": 80
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.71663,
+          10.807551
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "CAM-BC-003",
+      "properties": {
+        "camera_id": "CAM-BC-003",
+        "junction_id": "BC-04",
+        "label": "Ung Văn Khiêm × Nguyễn Văn Thương · hướng vào nút giao",
+        "height_m": 11,
+        "yaw_deg": 239,
+        "pitch_deg": -26,
+        "fov_deg": 68,
+        "range_m": 80
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.721842,
+          10.803472
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "CAM-BC-004",
+      "properties": {
+        "camera_id": "CAM-BC-004",
+        "junction_id": "BC-05",
+        "label": "Điện Biên Phủ × Nguyễn Văn Thương · hướng vào nút giao",
+        "height_m": 11,
+        "yaw_deg": 206.6,
+        "pitch_deg": -26,
+        "fov_deg": 68,
+        "range_m": 80
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.718194,
+          10.79971
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "CAM-BC-005",
+      "properties": {
+        "camera_id": "CAM-BC-005",
+        "junction_id": "BC-06",
+        "label": "Điện Biên Phủ × Nguyễn Hữu Cảnh · hướng vào nút giao",
+        "height_m": 11,
+        "yaw_deg": 203.2,
+        "pitch_deg": -26,
+        "fov_deg": 68,
+        "range_m": 80
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          106.720306,
+          10.797992
+        ]
+      }
     }
   ]
 }
