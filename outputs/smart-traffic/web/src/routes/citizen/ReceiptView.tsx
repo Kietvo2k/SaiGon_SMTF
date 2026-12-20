@@ -27,7 +27,7 @@ export function ReceiptList({ data, onBack, onOpen }: ListProps) {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-lg font-semibold">{t('citizen.receipt.listTitle')}</h2>
           <p className="text-sm text-muted-foreground" data-testid="receipt-count">
-            {t('citizen.receipt.count', { n: data.counters.completed })}
+            {t('citizen.receipt.count', { n: data.payments.length })}
           </p>
         </div>
 

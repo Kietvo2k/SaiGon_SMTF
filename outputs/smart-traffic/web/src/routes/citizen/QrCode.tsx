@@ -1,4 +1,4 @@
-import type { QrMatrix } from './payment-qr-bridge.mjs';
+import type { QrMatrix } from '../../../../../../shared/ports/qr.ts';
 
 interface Props {
   matrix: QrMatrix;

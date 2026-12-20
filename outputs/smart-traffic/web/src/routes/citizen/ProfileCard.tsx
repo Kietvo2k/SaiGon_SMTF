@@ -84,11 +84,11 @@ export function ProfileCard({ profile, counters, sampleIndex }: Props) {
           <div>
             <p className="text-xs font-medium text-muted-foreground">{t('citizen.profile.licensePoints')}</p>
             <p className="mt-0.5 text-3xl font-bold tabular-nums" data-testid="license-points">
-              {t('citizen.profile.licensePointsValue', { remaining: counters.points_remaining })}
+              {t('citizen.profile.licensePointsValue', { remaining: counters.licensePointsRemaining })}
             </p>
           </div>
           <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-            {t('citizen.profile.licensePointsNote', { deducted: counters.points_deducted })}
+            {t('citizen.profile.licensePointsNote', { deducted: counters.licensePointsUsed })}
           </p>
         </div>
 

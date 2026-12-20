@@ -26,6 +26,7 @@ import {
   OVERRIDE_MIN_S,
   type ScenarioChoice,
 } from '../lib/controls';
+import { countByStatus } from '@smtf/shared/rules';
 import {
   errorMessage as apiErrorMessage,
   login as apiLogin,
@@ -295,13 +296,12 @@ export function computeOfficerStats(
     return true;
   });
 
-  const byStatusMap = new Map<string, number>();
+  const byStatus = countByStatus(filtered);
   const byCodeMap = new Map<string, number>();
   const byNodeMap = new Map<string, number>();
   const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
 
   for (const item of filtered) {
-    byStatusMap.set(item.status, (byStatusMap.get(item.status) ?? 0) + 1);
     byCodeMap.set(item.violation_code, (byCodeMap.get(item.violation_code) ?? 0) + 1);
     byNodeMap.set(item.node_id, (byNodeMap.get(item.node_id) ?? 0) + 1);
     const hour = vietnamHour(item.occurred_at);
@@ -327,7 +327,7 @@ export function computeOfficerStats(
     by_code: [...byCodeMap.entries()]
       .map(([violation_code, count]) => ({ violation_code, count }))
       .sort((a, b) => b.count - a.count || a.violation_code.localeCompare(b.violation_code)),
-    by_status: [...byStatusMap.entries()]
+    by_status: Object.entries(byStatus)
       .map(([status, count]) => ({ status, count }))
       .sort((a, b) => statusIndex(a.status) - statusIndex(b.status)),
     by_hour: byHour

@@ -6,36 +6,37 @@ import type { CitizenCounters } from '@/data/citizen';
 
 interface Props {
   counters: CitizenCounters;
+  receipts: number;
 }
 
-export function Counters({ counters }: Props) {
+export function Counters({ counters, receipts }: Props) {
   const { t } = useT();
   const tiles = [
     {
       key: 'need-pay',
       label: t('citizen.counter.needPay'),
-      value: String(counters.need_pay),
-      note: '',
+      value: String(counters.due),
+      note: t('citizen.counter.dueAmountNote', { amount: formatVnd(counters.dueAmount) }),
       icon: AlertCircle,
     },
     {
       key: 'pending-review',
       label: t('citizen.counter.pendingReview'),
-      value: String(counters.pending_review),
+      value: String(counters.pendingReview),
       note: '',
       icon: Clock,
     },
     {
       key: 'completed',
       label: t('citizen.counter.completed'),
-      value: String(counters.completed),
-      note: '',
+      value: String(receipts),
+      note: t('citizen.counter.completedNote'),
       icon: CheckCircle2,
     },
     {
       key: 'total-amount',
       label: t('citizen.counter.totalAmount'),
-      value: formatVnd(counters.total_amount),
+      value: formatVnd(counters.totalAmount),
       note: t('citizen.counter.totalAmountNote'),
       icon: Wallet,
     },

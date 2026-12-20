@@ -7,9 +7,9 @@ import {
   VIOLATION_CODES,
   VIOLATION_LABELS,
 } from '../../../../../../../shared/gen/catalog';
+import { summarizeCounters } from '@smtf/shared/rules';
 import {
   CitizenDataError,
-  computeCounters,
   createSampleCitizenAdapter,
   penaltyScheduleRows,
   resetSampleCitizenStore,
@@ -17,7 +17,8 @@ import {
   type CitizenDashboardData,
   type CitizenViolation,
 } from '@/data/citizen';
-import { crc16Ccitt, verifyCrc } from '../payment-qr-bridge.mjs';
+import { crc16Ccitt, verifyCrc } from '../../../../../../../shared/ports/payment-qr.ts';
+import { Counters } from '../Counters';
 import { DashboardContent } from '../DashboardContent';
 import { ViolationDetail } from '../ViolationDetail';
 import { ProfileCard } from '../ProfileCard';
@@ -31,66 +32,163 @@ function render(node: JSX.Element, lang: 'vi' | 'en' = 'vi'): string {
   );
 }
 
-function expectedCounters(violations: CitizenViolation[], payments: unknown[]) {
-  const notified = violations.filter(item => item.status === 'notified');
-  const charged = new Set(['confirmed', 'notified', 'paid', 'disputed', 'appealed', 'upheld']);
-  const deducted = violations
-    .filter(item => charged.has(item.status))
-    .reduce((sum, item) => sum + (item.penalty.license_deduction_points ?? 0), 0);
-  return {
-    need_pay: notified.length,
-    pending_review: violations.filter(item => item.status === 'needs_review').length,
-    completed: payments.length,
-    total_amount: notified.reduce((sum, item) => sum + (item.penalty.vnd_min ?? 0), 0),
-    points_deducted: deducted,
-    points_remaining: Math.max(0, 12 - deducted),
-    total_violations: violations.length,
-  };
+function effectiveTotal(violations: readonly CitizenViolation[]): number {
+  const effective = new Set(['confirmed', 'notified', 'paid', 'appealed', 'upheld']);
+  return violations
+    .filter(item => effective.has(item.status))
+    .reduce((sum, item) => sum + (item.penalty.verified ? item.penalty.vnd_min ?? 0 : 0), 0);
 }
 
 async function dashboard(adapter: ReturnType<typeof createSampleCitizenAdapter>, profileId: string) {
   return adapter.loadDashboard(profileId);
 }
 
-describe('M3-CITIZEN — adapter dữ liệu và bộ đếm', () => {
+describe('M3-COUNTERS — bộ đếm web dùng chung shared/rules, nhãn và nút nộp', () => {
   beforeEach(() => {
     resetSampleCitizenStore();
   });
 
-  it('bộ đếm khớp danh sách vi phạm và bản ghi thanh toán cho từng hồ sơ', async () => {
+  it('bộ đếm web bằng đúng shared/rules trên cùng dữ liệu mẫu của cả 3 hồ sơ', async () => {
     const adapter = createSampleCitizenAdapter();
     const profiles = await adapter.listProfiles();
     expect(profiles.map(item => item.id)).toEqual(['profile-01', 'profile-02', 'profile-03']);
 
     for (const summary of profiles) {
       const data = await dashboard(adapter, summary.id);
-      const expected = expectedCounters(data.violations, data.payments);
-      expect(data.counters).toEqual(expected);
-      expect(data.counters).toEqual(computeCounters(data.violations, data.payments));
-      expect(data.counters.completed).toBe(data.payments.length);
-      expect(data.counters.total_violations).toBe(data.violations.length);
+      expect(data.counters).toEqual(summarizeCounters(data.violations));
+      expect(data.counters.completed).toBe(
+        data.violations.filter(item => ['paid', 'dismissed', 'cancelled'].includes(item.status)).length
+      );
+      expect(data.payments).toHaveLength(data.violations.filter(item => item.status === 'paid').length);
     }
 
     const p1 = await dashboard(adapter, 'profile-01');
     expect(p1.counters).toMatchObject({
-      need_pay: 1,
-      pending_review: 1,
-      completed: 1,
-      total_amount: 18_000_000,
-      points_deducted: 8,
-      points_remaining: 4,
-      total_violations: 5,
+      due: 1,
+      pendingReview: 1,
+      completed: 2,
+      totalAmount: 24_000_000,
+      dueAmount: 18_000_000,
+      paidAmount: 4_000_000,
+      licensePointsUsed: 8,
+      licensePointsRemaining: 4,
     });
 
     const p2 = await dashboard(adapter, 'profile-02');
     expect(p2.counters).toMatchObject({
-      need_pay: 2,
-      pending_review: 0,
+      due: 2,
+      pendingReview: 0,
       completed: 2,
-      total_amount: 600_000,
-      points_deducted: 12,
-      points_remaining: 0,
+      totalAmount: 10_600_000,
+      dueAmount: 600_000,
+      paidAmount: 8_000_000,
+      licensePointsUsed: 8,
+      licensePointsRemaining: 4,
     });
+
+    const p3 = await dashboard(adapter, 'profile-03');
+    expect(p3.counters).toMatchObject({
+      due: 1,
+      pendingReview: 1,
+      completed: 1,
+      totalAmount: 16_000_000,
+      dueAmount: 4_000_000,
+      paidAmount: 0,
+      licensePointsUsed: 10,
+      licensePointsRemaining: 2,
+    });
+
+    for (const data of [p1, p2, p3]) {
+      expect(data.counters.totalAmount).toBe(effectiveTotal(data.violations));
+      expect(data.counters.dueAmount).toBe(data.violations.filter(item => item.status === 'notified').reduce(
+        (sum, item) => sum + (item.penalty.verified ? item.penalty.vnd_min ?? 0 : 0),
+        0
+      ));
+    }
+  });
+
+  it('vi phạm cancelled hoặc dismissed không vào tổng tiền', async () => {
+    const counters = summarizeCounters([
+      { status: 'cancelled', violation_code: 'RED-LIGHT', vehicle_class: 'car', fine_vnd: 18_000_000 },
+      { status: 'dismissed', violation_code: 'RED-LIGHT', vehicle_class: 'car', fine_vnd: 18_000_000 },
+      { status: 'notified', violation_code: 'RED-LIGHT', vehicle_class: 'car', fine_vnd: 18_000_000 },
+    ]);
+    expect(counters.totalAmount).toBe(18_000_000);
+    expect(counters.dueAmount).toBe(18_000_000);
+    expect(counters.due).toBe(1);
+
+    const adapter = createSampleCitizenAdapter();
+    const p1 = await dashboard(adapter, 'profile-01');
+    expect(p1.violations.find(item => item.id === 'VI-S01-05')?.status).toBe('dismissed');
+    expect(p1.violations.find(item => item.id === 'VI-S01-05')?.penalty.vnd_min).toBe(4_000_000);
+    // 18M (RED-LIGHT) + 4M (PARK paid) + 2M (WRONG-TURN confirmed); không cộng 4M của PHONE đã gỡ.
+    expect(p1.counters.totalAmount).toBe(24_000_000);
+    expect(p1.counters.totalAmount).not.toBe(28_000_000);
+  });
+
+  it('nhãn Tổng tiền, Cần nộp, Hoàn tất đúng nghĩa và chuyển VI/EN', async () => {
+    const adapter = createSampleCitizenAdapter();
+    const p1 = await dashboard(adapter, 'profile-01');
+    const vi = render(<Counters counters={p1.counters} receipts={p1.payments.length} />);
+    expect(vi).toContain('Tổng tiền');
+    expect(vi).toContain('24.000.000 đ');
+    expect(vi).toContain('Tổng phạt của vi phạm còn hiệu lực');
+    expect(vi).toContain('Cần nộp');
+    expect(vi).toContain('Số tiền cần nộp: 18.000.000 đ');
+    expect(vi).toContain('Hoàn tất');
+    expect(vi).toContain('Số biên lai đã phát hành');
+    expect(vi).toContain('data-testid="counter-completed">1<');
+    expect(vi).toContain('data-testid="counter-need-pay">1<');
+
+    const en = render(<Counters counters={p1.counters} receipts={p1.payments.length} />, 'en');
+    expect(en).toContain('Total amount');
+    expect(en).toContain('Total fines for effective violations');
+    expect(en).toContain('Amount due: 18.000.000 đ');
+    expect(en).toContain('Receipts issued');
+  });
+
+  it('hồ sơ mẫu có vi phạm notified đã xác minh: nút Nộp phạt VietQR và QR có CRC đúng', async () => {
+    const adapter = createSampleCitizenAdapter();
+    for (const profileId of ['profile-01', 'profile-02', 'profile-03']) {
+      const data = await dashboard(adapter, profileId);
+      const notified = data.violations.filter(item => item.status === 'notified');
+      expect(notified.length).toBeGreaterThan(0);
+      const verified = notified.filter(item => item.penalty.verified === true && item.can_pay);
+      expect(verified.length).toBeGreaterThan(0);
+
+      const home = render(
+        <DashboardContent
+          profileId={profileId}
+          data={data}
+          adapter={adapter}
+          onData={() => {}}
+          sampleMode
+        />
+      );
+      for (const violation of verified) {
+        expect(home).toContain(`data-testid="pay-${violation.id}"`);
+        const detail = render(
+          <ViolationDetail
+            profileId={profileId}
+            violation={violation}
+            complaints={[]}
+            adapter={adapter}
+            onData={() => {}}
+            onBack={() => {}}
+            onPaid={() => {}}
+            onOpenReceipt={() => {}}
+          />
+        );
+        expect(detail).toContain('Nộp phạt VietQR');
+        const qr = await adapter.createPaymentQr(profileId, violation.id);
+        expect(qr.crc).toBe(crc16Ccitt(qr.payload.slice(0, -4)));
+        expect(qr.payload.endsWith(qr.crc)).toBe(true);
+        expect(verifyCrc(qr.payload)).toBe(true);
+        const tampered = qr.payload.slice(0, -1) + (qr.payload.endsWith('0') ? '1' : '0');
+        expect(verifyCrc(tampered)).toBe(false);
+        expect(verifyCrc(qr.payload)).toBe(true);
+      }
+    }
   });
 
   it('đổi hồ sơ mẫu thì điểm GPLX /12, bộ đếm và biên lai đổi theo', async () => {
@@ -99,17 +197,18 @@ describe('M3-CITIZEN — adapter dữ liệu và bộ đếm', () => {
     const p2 = await dashboard(adapter, 'profile-02');
     const p3 = await dashboard(adapter, 'profile-03');
 
-    expect([p1.counters.points_remaining, p2.counters.points_remaining, p3.counters.points_remaining]).toEqual([4, 0, 2]);
-    expect([p1.counters.need_pay, p2.counters.need_pay, p3.counters.need_pay]).toEqual([1, 2, 1]);
-    expect([p1.counters.completed, p2.counters.completed, p3.counters.completed]).toEqual([1, 2, 0]);
-    expect([p1.counters.total_amount, p2.counters.total_amount, p3.counters.total_amount]).toEqual([18_000_000, 600_000, 4_000_000]);
+    expect([p1.counters.licensePointsRemaining, p2.counters.licensePointsRemaining, p3.counters.licensePointsRemaining]).toEqual([4, 4, 2]);
+    expect([p1.counters.due, p2.counters.due, p3.counters.due]).toEqual([1, 2, 1]);
+    expect([p1.payments.length, p2.payments.length, p3.payments.length]).toEqual([1, 2, 0]);
+    expect([p1.counters.totalAmount, p2.counters.totalAmount, p3.counters.totalAmount]).toEqual([24_000_000, 10_600_000, 16_000_000]);
+    expect([p1.counters.dueAmount, p2.counters.dueAmount, p3.counters.dueAmount]).toEqual([18_000_000, 600_000, 4_000_000]);
     expect(new Set([p1.profile.full_name, p2.profile.full_name, p3.profile.full_name]).size).toBe(3);
 
     const html1 = render(<ProfileCard profile={p1.profile} counters={p1.counters} sampleIndex={1} />);
     const html2 = render(<ProfileCard profile={p2.profile} counters={p2.counters} sampleIndex={2} />);
     const html3 = render(<ProfileCard profile={p3.profile} counters={p3.counters} sampleIndex={3} />);
     expect(html1).toContain('4/12');
-    expect(html2).toContain('0/12');
+    expect(html2).toContain('4/12');
     expect(html3).toContain('2/12');
     expect(html1).not.toContain('Trần Thị Bình');
     expect(html2).toContain('Trần Thị Bình');
@@ -132,7 +231,10 @@ describe('M3-CITIZEN — adapter dữ liệu và bộ đếm', () => {
     );
     expect(home).toContain('Chờ cán bộ xác minh');
     expect(home).not.toContain('Đã chuyển khoản');
-    expect(home).not.toContain('Nộp phạt VietQR');
+    expect(home).toContain('Nộp phạt VietQR');
+    expect(home).not.toContain(`data-testid="pay-${needsReview.id}"`);
+    expect(home).not.toContain(`data-testid="pay-${confirmed.id}"`);
+    expect(home).toContain('data-testid="pay-VI-S01-01"');
 
     for (const violation of [needsReview, confirmed]) {
       const detail = render(
@@ -190,7 +292,7 @@ describe('M3-CITIZEN — adapter dữ liệu và bộ đếm', () => {
       const data = await dashboard(adapter, profileId);
       const paid = data.violations.filter(item => item.status === 'paid').length;
       expect(data.payments).toHaveLength(paid);
-      expect(data.counters.completed).toBe(paid);
+      expect(data.counters.completed).toBe(summarizeCounters(data.violations).completed);
 
       const list = render(
         <ReceiptList data={data} onBack={() => {}} onOpen={() => {}} />
@@ -205,10 +307,11 @@ describe('M3-CITIZEN — adapter dữ liệu và bộ đếm', () => {
     expect(result.payment.amount_vnd).toBe(18_000_000);
     expect(result.data.violations.find(item => item.id === 'VI-S01-01')?.status).toBe('paid');
     expect(result.data.payments).toHaveLength(paidBefore + 1);
-    expect(result.data.counters.completed).toBe(paidBefore + 1);
-    expect(result.data.counters.need_pay).toBe(0);
-    expect(result.data.counters.total_amount).toBe(0);
-    expect(result.data.counters.points_remaining).toBe(4);
+    expect(result.data.counters.completed).toBe(summarizeCounters(result.data.violations).completed);
+    expect(result.data.counters.due).toBe(0);
+    expect(result.data.counters.dueAmount).toBe(0);
+    expect(result.data.counters.totalAmount).toBe(24_000_000);
+    expect(result.data.counters.licensePointsRemaining).toBe(4);
 
     const receipt = render(
       <ReceiptDetail data={result.data} paymentId={result.payment.id} onBack={() => {}} />
@@ -316,7 +419,8 @@ describe('M3-CITIZEN — adapter dữ liệu và bộ đếm', () => {
     });
     expect(complained.complaint.status).toBe('open');
     expect(complained.data.violations.find(item => item.id === 'VI-S01-01')?.status).toBe('disputed');
-    expect(complained.data.counters.need_pay).toBe(0);
+    expect(complained.data.counters.due).toBe(0);
+    expect(complained.data.counters.dueAmount).toBe(0);
     expect(complained.data.complaints.some(item => item.id === complained.complaint.id)).toBe(true);
 
     const beforeRead = await dashboard(adapter, 'profile-01');

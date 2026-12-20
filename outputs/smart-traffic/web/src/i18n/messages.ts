@@ -88,10 +88,12 @@ export const baseMessages: Record<Lang, MessageTable> = {
 
     'citizen.counters.label': 'Bộ đếm hồ sơ',
     'citizen.counter.needPay': 'Cần nộp',
+    'citizen.counter.dueAmountNote': 'Số tiền cần nộp: {amount}',
     'citizen.counter.pendingReview': 'Chờ xác minh',
     'citizen.counter.completed': 'Hoàn tất',
+    'citizen.counter.completedNote': 'Số biên lai đã phát hành',
     'citizen.counter.totalAmount': 'Tổng tiền',
-    'citizen.counter.totalAmountNote': 'Tổng mức thu của vi phạm chờ nộp',
+    'citizen.counter.totalAmountNote': 'Tổng phạt của vi phạm còn hiệu lực',
 
     'citizen.status.new': 'Mới ghi nhận',
     'citizen.status.needs_review': 'Chờ cán bộ xác minh',
@@ -700,10 +702,12 @@ export const baseMessages: Record<Lang, MessageTable> = {
 
     'citizen.counters.label': 'Profile counters',
     'citizen.counter.needPay': 'To pay',
+    'citizen.counter.dueAmountNote': 'Amount due: {amount}',
     'citizen.counter.pendingReview': 'Awaiting review',
     'citizen.counter.completed': 'Completed',
+    'citizen.counter.completedNote': 'Receipts issued',
     'citizen.counter.totalAmount': 'Total amount',
-    'citizen.counter.totalAmountNote': 'Total payable for notified violations',
+    'citizen.counter.totalAmountNote': 'Total fines for effective violations',
 
     'citizen.status.new': 'Newly recorded',
     'citizen.status.needs_review': 'Awaiting officer verification',
