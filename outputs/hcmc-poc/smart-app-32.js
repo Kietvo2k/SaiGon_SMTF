@@ -9,15 +9,20 @@ export { createTrafficSignals32, installSignals32 } from './traffic-signals-32.j
 // T10 — camera render-to-texture: tái xuất để webgpu-materials-24.js gọi `smartMod.installCameraCapture32`
 // (đặt `window.__smartCapture`). Giữ chữ ký initSmartApp32 không đổi.
 export { createCameraCapture32, installCameraCapture32, projectToCamera32, projectToPixel32 } from './camera-capture-32.js?v=32c';
-// T11 — client trạm: hàng đợi IndexedDB, REST/WS tới backend, HUD A/B/KPI (xem installStation32 cuối file).
+// T11 — client trạm: TrafficTransport v2 (qua transport-bridge-32.js), gom lô ghi, lease, lệnh/ack, HUD A/B/KPI.
 import { createPerception32 } from './violation-perception-32.js?v=32a';
 import { ZONE_SPEC_32 } from './violation-zones-32.js?v=32a';
-import { NODE_MAP_32, CAMERAS_32 } from './catalog-gen.js?v=1';
+import { NODE_MAP_32, CAMERAS_32, DEFAULT_API_BASE } from './catalog-gen.js?v=1';
 import { ALL_CODES_32, restrictedNodeIndices32 } from './violation-rules-32.js?v=32a';
-import { createQueue32, createIndexedDbStore32, createMemoryStore32 } from './station-queue-32.js?v=32a';
-import { createTransport32, startStationLoop32, resolveApiBase32, readStoredToken32, loginStation32 } from './station-client-32.js?v=32a';
+import { startStationLoop32, createStationClient32, mountStationModeUi32, STATION_ID_32 } from './station-client-32.js?v=32a';
+import {
+  resolveStationConfig32, createStationTransport32, loadSharedTransport32, createOfflineRequestHandler32,
+  STATION_OFFLINE_LABEL,
+} from './transport-bridge-32.js?v=1';
 import { installHud32 } from './kpi-panel-32.js?v=32a';
 export { installHud32 } from './kpi-panel-32.js?v=32a';
+// Cấu hình API một chỗ vẫn đọc từ catalog-gen.js (shared/catalog/endpoints.json).
+export { DEFAULT_API_BASE };
 export { mountTestLab32 } from './test-lab-32.js?v=32c';
 export { mountSignalInspector32 } from './signal-inspector-panel-32.js?v=32c';
 export { junctionRows32, previewSignals32 } from './signal-preview-32.js?v=32c';
@@ -262,38 +267,80 @@ export function initSmartApp32({ scene, camera, renderer, traffic, status, root 
   return app;
 }
 
-// T11 — nối trạm: perception → (vi phạm + bằng chứng) → transport → backend; HUD A/B/KPI; nhận lệnh đèn.
+// M2-STATION — nối trạm qua TrafficTransport v2: perception → gom lô ghi (vi phạm/số liệu đoạn/metrics/khung)
+// → transport.request; lease quyết định tab ghi hay chỉ đọc ("Đang xem"); lệnh commands → áp dụng → ack;
+// không có emulator/API thì dùng transport memory với nhãn "Ngoại tuyến".
 // Gọi SAU installCameraCapture32 (cần app.modules.capture). Không đổi chữ ký initSmartApp32.
-export function installStation32(app, { cameras = [], nodeMap = [], search = (typeof location !== 'undefined' ? location.search : ''),
-  storage = (typeof sessionStorage !== 'undefined' ? sessionStorage : null) } = {}) {
+export function installStation32(app, {
+  cameras = CAMERAS_32, nodeMap = NODE_MAP_32,
+  search = (typeof location !== 'undefined' ? location.search : ''),
+  storage = (typeof sessionStorage !== 'undefined' ? sessionStorage : null),
+  root = (typeof document !== 'undefined' ? document : null),
+  config = null, credentials = undefined, fetchImpl = undefined, probe = true,
+  requestPath = undefined, onReady = null,
+} = {}) {
   const capture = app.modules && app.modules.capture;
   if (!capture) throw new Error('installStation32 cần camera capture (gọi installCameraCapture32 trước)');
-  const { baseUrl, wsUrl } = resolveApiBase32(search);
-  const store = typeof indexedDB !== 'undefined' ? createIndexedDbStore32() : createMemoryStore32();
-  const queue = createQueue32({ store });
+  const cfgBase = config || resolveStationConfig32({ search, storage });
+  const cfg = credentials ? { ...cfgBase, credentials } : cfgBase;
+  // Ngữ cảnh lệnh đọc muộn để installScenarios32/installHeat32 gắn sau vẫn áp dụng được lệnh.
+  const ctx = {
+    get controller() { return app.controller || null; },
+    get scenarios() { return (app.modules && app.modules.scenarios && app.modules.scenarios.scenarios) || null; },
+    get vms() { return app.vms || null; },
+    get emergency() { return (app.modules && app.modules.emergency) || null; },
+    tSim: () => (app.traffic && app.traffic.sim && app.traffic.sim.counters ? app.traffic.sim.counters.t : 0),
+  };
+  const station = createStationClient32({
+    transport: null, mode: 'booting', stationId: STATION_ID_32, ctx,
+    requestPath: requestPath || undefined,
+    log: msg => { try { console.warn(msg); } catch (e) { /* bỏ qua */ } },
+  });
   // M5b-1: mọi mã vi phạm; mã hành vi chỉ ghi khi sim bật behavior (sim.behaviorOn).
   const perception = createPerception32({ net: app.traffic.net, sim: app.traffic.sim, controller: app.controller, nodeMap, cameras,
     zones: app.traffic.zones || null, ghosts: app.traffic.ghosts || null,
     codes: ALL_CODES_32, restrictedNodes: restrictedNodeIndices32(app.traffic.net.G, nodeMap) });
-  let hud = null;
-  const transport = createTransport32({
-    baseUrl, wsUrl, token: readStoredToken32(storage),
-    login: () => loginStation32({ baseUrl, storage }),
-    queue,
-    wsImpl: typeof WebSocket !== 'undefined' ? WebSocket : null,
-    uptimeS: () => (typeof performance !== 'undefined' ? performance.now() / 1000 : 0),
-    fpsOf: () => (hud && hud.fps ? hud.fps() : 0)
-  });
-  hud = installHud32(app, { transport });
-  transport.start();
+  const hud = installHud32(app, { transport: station });
+  const ui = mountStationModeUi32(station, { root, host: '#smartHud32' });
   // streamAll: gửi khung luân phiên MỌI camera (1 khung / 5 s / camera) qua hàng đợi chụp chung;
   // camera đang mở xem 2 fps, camera khác không chụp mỗi giây.
-  const loop = startStationLoop32(app, { perception, capture, transport, cameras, streamAll: true });
-  transport.dispose = () => { loop.stop(); transport.stop(); };
+  const loop = startStationLoop32(app, { perception, capture, transport: station, cameras, streamAll: true });
+  const ready = (async () => {
+    try {
+      const conn = await createStationTransport32({
+        config: cfg, fetchImpl, storage,
+        eventTarget: (typeof window !== 'undefined' ? window : null),
+        onLeaseLost: ev => station.handleLeaseLost(ev), probe,
+      });
+      station.attachTransport(conn.transport, {
+        mode: conn.mode,
+        label: conn.mode === 'offline' ? STATION_OFFLINE_LABEL : null,
+        reason: conn.reason,
+        dispose: conn.dispose,
+      });
+    } catch (error) {
+      try { console.warn(`station32: ${error && error.message}`); } catch (e) { /* bỏ qua */ }
+      try {
+        const shared = await loadSharedTransport32();
+        const memory = shared.createMemoryTransport({
+          eventTarget: (typeof window !== 'undefined' ? window : null),
+          requestHandler: createOfflineRequestHandler32(),
+        });
+        station.attachTransport(memory, { mode: 'offline', label: STATION_OFFLINE_LABEL, reason: 'error', dispose: () => memory.dispose() });
+      } catch (e2) {
+        try { console.warn(`station32 ngoại tuyến: ${e2 && e2.message}`); } catch (e3) { /* bỏ qua */ }
+      }
+    }
+    station.start();
+    if (typeof onReady === 'function') { try { onReady(station); } catch (e) { /* bỏ qua */ } }
+    return station;
+  })();
+  const baseStop = station.stop;
+  station.dispose = async () => { try { ui.dispose(); } catch (e) { /* bỏ qua */ } loop.stop(); await baseStop(); };
   app.registerSmartModule32('perception', perception);
-  app.registerSmartModule32('transport', transport);
+  app.registerSmartModule32('transport', station);
   app.registerSmartModule32('station-loop', loop);
-  return { transport, perception, loop, hud };
+  return { transport: station, station, perception, loop, hud, ui, ready };
 }
 
 // M4b1 — nối lớp nhiệt/dự báo/VMS vào app smart. Cần installStation32 trước (để gửi /station/heat qua transport).
@@ -379,7 +426,9 @@ export function installScenarios32(app, { THREE = null, nodeMap = [], routing = 
     timer = typeof setTimeout === 'function' ? setTimeout(scnTick, scnInterval()) : 0;
   };
   if (typeof setTimeout === 'function') timer = setTimeout(scnTick, 1000);
-  const off = transport && typeof transport.onCommand === 'function' ? transport.onCommand(createCommandRouter32({ scenarios: scn, vms, log })) : null;
+  // M2-STATION: transport v2 tự định tuyến lệnh (kể cả cmd.scenario/cmd.vms) rồi ack; chỉ bản cũ cần listener này.
+  const off = transport && typeof transport.onCommand === 'function' && !transport.handlesCommands32
+    ? transport.onCommand(createCommandRouter32({ scenarios: scn, vms, log })) : null;
   app.metricsExtra32 = () => ({
     vms: vms.snapshot(boards, heat && heat.live ? heat.live.alerts() : []),
     scenario: scn.metricsStatus(),
