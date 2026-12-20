@@ -134,8 +134,8 @@ Bảng quyết định hiển thị nhóm đang xanh, hàng chờ và sức ch�
 
 ## DOCKER-01 Môi trường dev và test Firebase Emulator
 
-- **Firebase Emulator** là môi trường dev/test mặc định: Auth 9099, Firestore 8080, Realtime Database 9000 với project `demo-smtf` (tiền tố `demo-` ngăn gọi ra mạng). Một lệnh dựng emulator có seed từ `shared/catalog`; seed ghi đè theo catalog version, không dùng kiểu chèn bỏ qua. Không lát nào ghi vào project Firebase thật trừ `M5-DEPLOY`.
-- Docker là **lớp bọc tuỳ chọn** quanh emulator, API dev và web; không chứa FastAPI hay SQLite nữa. FastAPI/SQLite đã vào tag `archive/fastapi-2026-12`; test pytest nghiệp vụ được chuyển thành test TypeScript tương ứng.
+- **Firebase Emulator** là môi trường dev/test mặc định: Auth 9099, Firestore 8180, Realtime Database 9000 với project `demo-smtf` (tiền tố `demo-` ngăn gọi ra mạng). Firestore đổi từ 8080 sang 8180 theo repo (20/12/2026): máy dev có service hệ thống chiếm 8080 và agent không được dừng service đó; `firebase.json` là nguồn cổng. Một lệnh dựng emulator có seed từ `shared/catalog`; seed ghi đè theo catalog version, không dùng kiểu chèn bỏ qua. Không lát nào ghi vào project Firebase thật trừ `M5-DEPLOY`.
+- Docker là **lớp bọc tuỳ chọn** quanh emulator, API dev và web, đặt ở `docker/dev.Dockerfile` cùng `compose.yaml` ở gốc repo (không có `Dockerfile` ở gốc); không chứa FastAPI hay SQLite nữa. FastAPI/SQLite đã vào tag `archive/fastapi-2026-12`; test pytest nghiệp vụ được chuyển thành test TypeScript tương ứng.
 - Bản chạy local giữ hash hồi quy 31A `c05ce91e` (sim 300 bước, không tham số). Smoke Docker tắt và chạy lại container với volume test xác minh trạng thái không mất; dùng dữ liệu và volume tạo riêng cho lần kiểm.
 - Script phải có trong `package.json`: `npm run emu` (dựng emulator), `npm run emu:seed`, `npm run emu:test` (chạy test trên emulator), `npm run dev` (emulator + seed + API dev + web). Chi tiết triển khai ở các lát `M1-FIREBASE`, `M1-FUNCTIONS`, `M1-TRANSPORT`.
 

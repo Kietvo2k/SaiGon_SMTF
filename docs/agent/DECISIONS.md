@@ -20,6 +20,11 @@ Chi tiết và các lát thực hiện nằm trong [kế hoạch 12/2026](PLAN-2
 - `AGENTS.md` là lối vào duy nhất cho mọi agent. Docs cũ và log chuyển vào tag lưu trữ để đỡ tốn quota.
 - Thứ tự: M0 dọn → M1 nền đồng bộ → M2 3D song song M3 web → M4 khe cắm → M5 phát hành.
 
+### Bổ sung ngày 20/12/2026 (M5-ALIGN)
+
+- Cổng Firestore emulator là 8180, không phải 8080. Máy dev có service hệ thống chiếm 8080 và agent không được dừng service đó. Đặc tả DOCKER-01 đổi theo repo.
+- Docker là lớp bọc tuỳ chọn, đặt ở `docker/dev.Dockerfile` cùng `compose.yaml`, không có `Dockerfile` ở gốc.
+
 ## Quyết định ngày 18/11/2026 cho public v1
 
 - Ba trải nghiệm đi từ một landing page trên Vercel. Cloudflare Pages Free phục vụ dữ liệu tĩnh. Toàn bộ luồng demo công khai chạy trong trình duyệt bằng dữ liệu mẫu riêng mỗi hồ sơ. Docker dành cho chạy cục bộ khi cần.
