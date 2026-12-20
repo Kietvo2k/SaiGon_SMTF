@@ -1,0 +1,27 @@
+{
+  "task": "M3-MAP-LIVE",
+  "role": "code",
+  "branch": "plan12/m3-map-live",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-map-live",
+  "baseSha": "a9a881013df634e91d2118506c958b8120796979",
+  "specVersion": "plan-2026-12",
+  "requirements": [
+    "M3-MAP",
+    "M1-TRANSPORT"
+  ],
+  "writablePaths": [
+    "outputs/smart-traffic/web/src/data/",
+    "outputs/smart-traffic/web/src/shared/map/",
+    "outputs/smart-traffic/web/src/routes/",
+    "outputs/smart-traffic/web/src/i18n/messages.ts",
+    "tasks/M3-MAP-LIVE/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M3-MAP-LIVE/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "Dữ liệu live/segments cũ hơn 60 giây hoặc rỗng thì hiện nhãn Chưa có số liệu trực tiếp, giữ lớp tĩnh có nhãn Dữ liệu mẫu; chỉ một listener RTDB và hủy khi rời trang.",
+  "firstCheck": "node ../../../node_modules/typescript/bin/tsc --noEmit (trong outputs/smart-traffic/web)"
+}

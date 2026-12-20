@@ -1,0 +1,32 @@
+{
+  "task": "M3-ROUTES",
+  "role": "code",
+  "branch": "plan12/m3-routes",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-routes",
+  "baseSha": "a9a881013df634e91d2118506c958b8120796979",
+  "specVersion": "plan-2026-12",
+  "requirements": [
+    "M3-CITIZEN",
+    "M3-OFFICER",
+    "M1-FUNCTIONS"
+  ],
+  "writablePaths": [
+    "server/routes/",
+    "server/router.ts",
+    "server/test/",
+    "firebase/firestore.rules",
+    "firebase/test/",
+    "outputs/smart-traffic/web/src/data/",
+    "outputs/smart-traffic/web/src/i18n/messages.ts",
+    "outputs/smart-traffic/web/src/routes/",
+    "tasks/M3-ROUTES/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M3-ROUTES/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "Biển đã thuộc chủ khác thì gắn trả 409; tài khoản ẩn danh gọi tự đăng ký trả 403; từ chối đơn không ở trạng thái pending trả 409.",
+  "firstCheck": "npm run test:functions"
+}
