@@ -14,12 +14,17 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { useForecast, useJunctions, useLiveSegments, useRouteGraph } from '@/data/traffic';
+import { mergeLiveSegments } from '@/data/live-heat';
+import { useLiveHeat } from '@/data/live-heat-rtdb';
+import { useDataMode } from '@/lib/backend';
+import { useT } from '@/i18n';
 import { HEAT_COLORS_32, LEVEL_LABELS, LEVEL_RANGES, NO_DATA_COLOR } from '@/lib/heat';
 import { fetchRoadsGeometry, type RoadGeometryMap } from '@/shared/map/geo';
 import { DEFAULT_ROUTE_MODE, nearestGraphNode, planDetour, type RoutePlan } from '@/shared/map/routing';
 import type { RouteMode } from '../../../../../../../shared/ports/route';
-import type { JunctionView } from '@/shared/map/types';
+import type { JunctionView, SegmentDensity } from '@/shared/map/types';
 import { LiveStatus } from '../LiveStatus';
+import { LiveHeatBadge } from './LiveHeatBadge';
 import { CongestionAlerts } from './CongestionAlerts';
 import { JunctionDetail } from './JunctionDetail';
 import { MapView } from './MapView';
@@ -35,6 +40,7 @@ const MODE_OPTIONS: { value: RouteMode; label: string }[] = [
 const DEFAULT_FROM = 'HX-04';
 const DEFAULT_TO = 'HX-06';
 const EMPTY_JUNCTIONS: JunctionView[] = [];
+const EMPTY_SEGMENTS: SegmentDensity[] = [];
 
 interface EndpointSelectProps {
   id: string;
@@ -68,7 +74,10 @@ function EndpointSelect({ id, label, value, junctions, onChange }: EndpointSelec
 
 export function MapPage() {
   const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+  const { t } = useT();
   const segmentsState = useLiveSegments();
+  const dataMode = useDataMode();
+  const liveHeat = useLiveHeat(dataMode === 'firebase');
   const forecastState = useForecast();
   const junctionsState = useJunctions();
   const graphState = useRouteGraph();
@@ -86,7 +95,13 @@ export function MapPage() {
   const [roadsByEdge, setRoadsByEdge] = useState<RoadGeometryMap | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
 
-  const segments = segmentsState.data?.segments ?? [];
+  const staticSegments = segmentsState.data?.segments ?? EMPTY_SEGMENTS;
+  // Số liệu trạm còn mới thì dùng làm lớp nhiệt; ngược lại giữ lớp tĩnh (nhãn ở LiveHeatBadge).
+  const showingLive = liveHeat.status === 'live';
+  const segments = useMemo(
+    () => (showingLive ? mergeLiveSegments(staticSegments, liveHeat.levels) : staticSegments),
+    [showingLive, staticSegments, liveHeat.levels]
+  );
   const levels = useMemo(() => {
     const map = new Map<number, number>();
     for (const segment of segments) map.set(segment.edge, segment.level);
@@ -183,7 +198,7 @@ export function MapPage() {
         <div className="min-w-0 space-y-3">
           <Card className="overflow-hidden">
             <CardContent className="relative p-0">
-              <div className="h-[52vh] min-h-[340px] w-full lg:h-[620px]">
+              <div className="h-[min(56vw,52vh)] min-h-[280px] w-full sm:h-[52vh] sm:min-h-[340px] lg:h-[620px]">
                 <MapView
                   baseUrl={baseUrl}
                   junctions={junctions}
@@ -199,6 +214,7 @@ export function MapPage() {
                   onMapError={message => setMapError(current => current ?? message)}
                 />
               </div>
+              <LiveHeatBadge live={liveHeat} enabled={dataMode === 'firebase'} />
               {segmentsState.loading && (
                 <p
                   className="absolute left-2 top-2 rounded bg-background/90 px-2 py-1 text-xs text-muted-foreground shadow"
@@ -226,7 +242,10 @@ export function MapPage() {
                 <Layers className="h-4 w-4" aria-hidden="true" />
                 Chú giải mức nhiệt
               </CardTitle>
-              <CardDescription>Màu đoạn đường theo mật độ; đoạn chưa có dữ liệu màu xám.</CardDescription>
+              <CardDescription>
+                Màu đoạn đường theo mật độ; đoạn chưa có dữ liệu màu xám.
+                {showingLive && ` ${t('map.live.legendLive')}`}
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
@@ -308,7 +327,7 @@ export function MapPage() {
               <p className="text-xs text-muted-foreground" role="status">
                 {pickMessage || `Bấm trên bản đồ để chọn ${pickTarget === 'from' ? 'điểm đi' : 'điểm đến'}.`}
               </p>
-              {segmentsState.data && (
+              {segmentsState.data && !showingLive && (
                 <Badge variant="secondary">Giờ dữ liệu nhiệt: {segmentsState.data.hour}:00</Badge>
               )}
             </CardContent>
