@@ -9,6 +9,7 @@ const calls: { method: string; path: string; body?: unknown }[] = [];
 const commandResult = { status: 'applied', reason_code: null as string | null };
 let commandError: unknown = null;
 const sentCommands: unknown[] = [];
+const requests: { method: string; path: string; body?: unknown }[] = [];
 
 function table(name: string): Map<string, Row> {
   if (!store[name]) store[name] = new Map();
@@ -55,6 +56,16 @@ vi.mock('../lib/backend', () => {
     currentUid: () => 'citizen1',
     firestoreInstance: () => ({}),
     authInstance: () => ({ currentUser: { displayName: 'Nguyễn Văn A', email: 'citizen1@smtf.demo' } }),
+    request: async (input: { method: string; path: string; body?: unknown }) => {
+      requests.push(input);
+      const match = /\/api\/citizens\/plates\/(.+)$/.exec(input.path);
+      if (input.method === 'DELETE' && match) {
+        const profile = table('profiles').get('citizen1')!;
+        const gone = decodeURIComponent(match[1]);
+        profile.linkedPlates = (profile.linkedPlates as string[]).filter(item => item !== gone);
+      }
+      return { ok: true };
+    },
     sendCommand: async (input: unknown) => {
       sentCommands.push(input);
       if (commandError) throw commandError;
@@ -75,6 +86,11 @@ vi.mock('../lib/backend', () => {
     callApi: async (method: string, path: string, body?: unknown) => {
       calls.push({ method, path, body });
       if (path.startsWith('/api/payments')) return { id: 'citizen1_TX-1', transaction_id: 'TX-1' };
+      if (method === 'POST' && path === '/api/citizens/plates') {
+        const profile = table('profiles').get('citizen1')!;
+        profile.linkedPlates = [...(profile.linkedPlates as string[]), (body as { plate: string }).plate];
+        return { ok: true };
+      }
       if (path.startsWith('/public/lookup')) {
         return {
           total: 1,
@@ -86,14 +102,15 @@ vi.mock('../lib/backend', () => {
   };
 });
 
-import { createFirebaseCitizenAdapter } from './citizen-firebase';
-import { createFirebaseAdminPort, createFirebaseOfficerAdapter } from './officer-firebase';
-import { CitizenDataError, lookupPublicViolations } from './citizen';
+import { createFirebaseCitizenAdapter, registerCitizenOnServer } from './citizen-firebase';
+import { DEFAULT_REJECT_REASON, createFirebaseAdminPort, createFirebaseOfficerAdapter } from './officer-firebase';
+import { lookupPublicViolations } from './citizen';
 import { OfficerDataError } from './officer';
 
 function seed(): void {
   for (const key of Object.keys(store)) delete store[key];
   calls.length = 0;
+  requests.length = 0;
   sentCommands.length = 0;
   commandError = null;
   commandResult.status = 'applied';
@@ -160,11 +177,29 @@ describe('adapter công dân nối Firebase (M3-WIRE)', () => {
     expect(complaint.violation_id).toBe('VIO-A');
   });
 
-  it('gắn/bỏ gắn biển chưa có route nên báo rõ NOT_SUPPORTED thay vì giả vờ thành công', async () => {
+  it('gắn biển gọi POST /api/citizens/plates chỉ với plate rồi đọc lại hồ sơ; bỏ gắn gọi DELETE', async () => {
     const adapter = createFirebaseCitizenAdapter();
-    expect(adapter.canManagePlates).toBe(false);
-    await expect(adapter.bindPlate('self', { plate: '51K-111.11', vehicle_class: 'car', registration_code: '12345678' })).rejects.toBeInstanceOf(CitizenDataError);
-    await expect(adapter.unbindPlate('self', '51K-888.88')).rejects.toMatchObject({ code: 'NOT_SUPPORTED' });
+    expect(adapter.canManagePlates).toBe(true);
+    expect(adapter.requiresRegistrationCode).toBe(false);
+    const bound = await adapter.bindPlate('self', { plate: '51K-111.11', vehicle_class: 'car', registration_code: '' });
+    expect(calls).toEqual([{ method: 'POST', path: '/api/citizens/plates', body: { plate: '51K-111.11' } }]);
+    expect(bound.profile.plates.map(p => p.plate)).toEqual(['51K-888.88', '51K-111.11']);
+    const unbound = await adapter.unbindPlate('self', '51K-111.11');
+    expect(requests).toEqual([{ method: 'DELETE', path: '/api/citizens/plates/51K-111.11' }]);
+    expect(unbound.profile.plates.map(p => p.plate)).toEqual(['51K-888.88']);
+  });
+
+  it('biển xe máy có dấu cách được mã hoá trong đường dẫn DELETE; biển sai định dạng không gọi máy chủ', async () => {
+    const adapter = createFirebaseCitizenAdapter();
+    await adapter.unbindPlate('self', '59-X1 234.56');
+    expect(requests[0].path).toBe('/api/citizens/plates/59-X1%20234.56');
+    await expect(adapter.bindPlate('self', { plate: 'ABC', vehicle_class: 'car', registration_code: '' })).rejects.toMatchObject({ code: 'PLATE_FORMAT' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('tự đăng ký công dân gọi POST /api/citizens/register với display_name', async () => {
+    await registerCitizenOnServer({ displayName: 'Lê Văn Mới' });
+    expect(calls).toEqual([{ method: 'POST', path: '/api/citizens/register', body: { display_name: 'Lê Văn Mới' } }]);
   });
 
   it('tra biển công khai gọi GET /api/public/lookup và dựng mức phạt từ catalog', async () => {
@@ -226,13 +261,17 @@ describe('adapter cán bộ nối Firebase (M3-WIRE)', () => {
     await expect(adapter.setSignalMode('smart')).rejects.toMatchObject({ code: 'STATION_UNAVAILABLE' });
   });
 
-  it('duyệt cán bộ gọi POST /api/officers/:uid/approve; từ chối báo NOT_SUPPORTED', async () => {
+  it('duyệt cán bộ gọi POST /api/officers/:uid/approve; từ chối gọi /reject kèm lý do', async () => {
     table('officers').set('officerX', { fullName: 'Võ Thanh Mới', identityNumber: 'CB-9', role: 'officer', status: 'approved', createdAt: '2026-12-19T00:00:00.000Z' });
     const port = createFirebaseAdminPort();
     const result = await port.decideOfficerApplication('officerX', 'approve');
     expect(calls[0]).toMatchObject({ method: 'POST', path: '/api/officers/officerX/approve' });
     expect(result).toMatchObject({ uid: 'officerX', status: 'approved', role: 'officer' });
-    await expect(port.decideOfficerApplication('officerX', 'reject')).rejects.toMatchObject({ code: 'NOT_SUPPORTED' });
+    calls.length = 0;
+    table('officers').set('officerY', { fullName: 'Hồ Mới', identityNumber: 'CB-10', role: 'officer', status: 'rejected', createdAt: '2026-12-19T00:00:00.000Z', rejected_at: '2026-12-20T01:00:00.000Z' });
+    const rejected = await port.decideOfficerApplication('officerY', 'reject');
+    expect(calls[0]).toEqual({ method: 'POST', path: '/api/officers/officerY/reject', body: { reason: DEFAULT_REJECT_REASON } });
+    expect(rejected).toMatchObject({ uid: 'officerY', status: 'rejected', role: 'citizen', decidedAt: '2026-12-20T01:00:00.000Z' });
   });
 
   it('KPI lấy từ snapshot() của transport', async () => {

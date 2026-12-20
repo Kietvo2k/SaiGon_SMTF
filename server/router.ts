@@ -4,7 +4,8 @@ import { HttpError, json } from './lib/http.ts';
 import { transitionViolation } from './routes/violations.ts';
 import { createPayment } from './routes/payments.ts';
 import { resolveComplaint } from './routes/complaints.ts';
-import { approveOfficer, registerOfficer } from './routes/officers.ts';
+import { approveOfficer, registerOfficer, rejectOfficer } from './routes/officers.ts';
+import { bindPlate, registerCitizen, unbindPlate } from './routes/citizens.ts';
 import { createCommand, getCommand } from './routes/commands.ts';
 import { cleanupSessions } from './routes/cron.ts';
 import { postStationEvents } from './routes/station.ts';
@@ -60,6 +61,16 @@ export async function route(request: Request): Promise<Response> {
 
   match = /^\/officers\/([^/]+)\/approve$/.exec(path);
   if (match) return method === 'POST' ? approveOfficer(request, param(match[1])) : methodNotAllowed();
+
+  match = /^\/officers\/([^/]+)\/reject$/.exec(path);
+  if (match) return method === 'POST' ? rejectOfficer(request, param(match[1])) : methodNotAllowed();
+
+  if (path === '/citizens/register') return method === 'POST' ? registerCitizen(request) : methodNotAllowed();
+
+  if (path === '/citizens/plates') return method === 'POST' ? bindPlate(request) : methodNotAllowed();
+
+  match = /^\/citizens\/plates\/([^/]+)$/.exec(path);
+  if (match) return method === 'DELETE' ? unbindPlate(request, param(match[1])) : methodNotAllowed();
 
   if (path === '/station/events') return method === 'POST' ? postStationEvents(request) : methodNotAllowed();
 

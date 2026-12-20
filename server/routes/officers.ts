@@ -26,7 +26,7 @@ function stampMillis(value: unknown): number {
   return NaN;
 }
 
-async function setClaimWithRetry(
+export async function setClaimWithRetry(
   auth: Auth,
   uid: string,
   claims: Record<string, unknown>,
@@ -112,6 +112,56 @@ export async function registerOfficer(request: Request): Promise<Response> {
 
   await syncLiveAfterCommit(rtdb, {
     items: [{ seq: result.seq, type: 'officer.registered', code: null, node: null, at: now }],
+    delta: null,
+    lastSeq: result.seq,
+    now,
+  });
+  return json(200, result);
+}
+
+export async function rejectOfficer(request: Request, uid: string): Promise<Response> {
+  const actor = await requireActor(request, ['admin']);
+  const body = await readJson(request);
+  const reason = requireString(body.reason, 'reason', { max: 500 });
+
+  const { db, rtdb } = getFirebase();
+  const ref = db.collection('officers').doc(uid);
+  const prepared = await prepareEventCounter(db);
+  const now = new Date().toISOString();
+  await ensureLiveSummary(db, rtdb, now);
+  const result = await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    addFirestoreReads(1);
+    if (!snap.exists) throw new HttpError(404, 'NOT_FOUND', 'Không có hồ sơ cán bộ');
+    if (snap.get('status') !== 'pending') {
+      throw new HttpError(409, 'CONFLICT', `Hồ sơ cán bộ đang ở trạng thái ${String(snap.get('status'))}`);
+    }
+    const seq = await readNextEventSeq(tx, prepared);
+    // Từ chối không đụng custom claim: người đăng ký giữ nguyên vai trò hiện có (công dân hoặc chưa có).
+    tx.update(ref, {
+      status: 'rejected',
+      rejected_by: actor.uid,
+      rejected_at: now,
+      reject_reason: reason,
+      updatedAt: now,
+    });
+    addFirestoreWrites(1);
+    writeEventInTransaction(tx, prepared, seq, {
+      type: 'officer.rejected',
+      at: now,
+      actor: actor.uid,
+      role: actor.role,
+      target_type: 'officer',
+      target_id: uid,
+      payload: { reason },
+      // Sự kiện công khai không mang uid cán bộ (M1-LIVE-FIX).
+      live: { code: null, node: null },
+    }, now);
+    return { ok: true, uid, status: 'rejected', rejected_by: actor.uid, rejected_at: now, reason, seq };
+  });
+
+  await syncLiveAfterCommit(rtdb, {
+    items: [{ seq: result.seq, type: 'officer.rejected', code: null, node: null, at: now }],
     delta: null,
     lastSeq: result.seq,
     now,

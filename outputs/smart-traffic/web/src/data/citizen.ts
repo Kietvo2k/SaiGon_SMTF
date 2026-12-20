@@ -161,8 +161,10 @@ export type CreateComplaintInput = {
 export type CitizenPaymentQr = PaymentQRResult;
 
 export interface CitizenDataPort {
-  /** false khi máy chủ chưa có route gắn/bỏ gắn biển (chế độ Firebase): giao diện ẩn biểu mẫu. */
+  /** false khi không gắn/bỏ gắn biển được: giao diện ẩn biểu mẫu. */
   readonly canManagePlates?: boolean;
+  /** false khi chỉ cần biển số (máy chủ thật, POST /api/citizens/plates): ẩn loại xe và mã đăng ký mẫu. */
+  readonly requiresRegistrationCode?: boolean;
   listProfiles(): Promise<CitizenProfileSummary[]>;
   loadDashboard(profileId: string): Promise<CitizenDashboardData>;
   bindPlate(profileId: string, input: BindPlateInput): Promise<CitizenDashboardData>;
