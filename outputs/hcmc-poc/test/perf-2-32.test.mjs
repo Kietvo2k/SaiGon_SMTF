@@ -9,8 +9,9 @@ import { buildTrafficNetwork31, createTrafficSim31, SEED, STEP } from '../city-t
 import { buildSignalPlan32 } from '../signal-plan-32.js?v=32a';
 import { createSignalController32 } from '../traffic-controller-32.js?v=32a';
 import {
-  smartFpsCap32, smartFrameDt32, smartHiddenSteps32, smartHiddenSlices32, installHiddenTab32, installResourceSaver32,
-  BANNED_STRINGS, SMART_FPS_DEFAULT_32, SMART_FPS_IDLE_32, SMART_IDLE_MS_32, SMART_DT_CLAMP_32, SMART_SAVE_KEY_32
+  smartFpsCap32, parseSmartFpsParam32, smartFrameDt32, smartHiddenSteps32, smartHiddenSlices32, installHiddenTab32, installResourceSaver32,
+  BANNED_STRINGS, SMART_FPS_HIGH_DEFAULT_32, SMART_FPS_LITE_32, SMART_FPS_IDLE_32, SMART_FPS_DEFAULT_32,
+  SMART_IDLE_MS_32, SMART_DT_CLAMP_32, SMART_SAVE_KEY_32
 } from '../smart-app-32.js?v=32a';
 
 const require = createRequire(import.meta.url);
@@ -33,17 +34,36 @@ function northSim(mode) {
   return sim;
 }
 
-test('trần FPS: mặc định 30; không thao tác ≥ 60 s → 15; bật tiết kiệm → 15', () => {
+test('trần FPS theo preset: High không trần (hoặc ?fps=60/120), Lite 30, tiết kiệm/rảnh 15', () => {
+  assert.equal(SMART_FPS_HIGH_DEFAULT_32, Infinity);
+  assert.equal(SMART_FPS_LITE_32, 30);
   assert.equal(SMART_FPS_DEFAULT_32, 30);
   assert.equal(SMART_FPS_IDLE_32, 15);
   assert.equal(SMART_IDLE_MS_32, 60000);
-  assert.equal(smartFpsCap32({}).fps, 30);
-  assert.equal(smartFpsCap32({ idleMs: 59999 }).fps, 30);
-  assert.equal(smartFpsCap32({ idleMs: 60000 }).fps, 15);
-  assert.equal(smartFpsCap32({ idleMs: 120000 }).fps, 15);
-  assert.equal(smartFpsCap32({ savePower: true, idleMs: 0 }).fps, 15);
-  assert.equal(smartFpsCap32({}).waitMs, 1000 / 30);
-  assert.equal(smartFpsCap32({ idleMs: 60000 }).waitMs, 1000 / 15);
+  // High mặc định vẽ mỗi rAF: không trần.
+  const high = smartFpsCap32({ preset: 'high' });
+  assert.equal(high.fps, Infinity);
+  assert.equal(high.waitMs, 0);
+  assert.equal(smartFpsCap32({}).fps, Infinity, 'mặc định là High, không trần');
+  // High có ?fps=60|120; giá trị khác bị bỏ qua.
+  assert.equal(smartFpsCap32({ preset: 'high', fpsParam: '60' }).fps, 60);
+  assert.equal(smartFpsCap32({ preset: 'high', fpsParam: 120 }).fps, 120);
+  assert.equal(smartFpsCap32({ preset: 'high', fpsParam: '60' }).waitMs, 1000 / 60);
+  assert.equal(smartFpsCap32({ preset: 'high', fpsParam: '45' }).fps, Infinity);
+  assert.equal(smartFpsCap32({ preset: 'high', fpsParam: 'abc' }).fps, Infinity);
+  assert.equal(parseSmartFpsParam32('60'), 60);
+  assert.equal(parseSmartFpsParam32('90'), null);
+  // Lite trần 30, ?fps= không đổi được.
+  assert.equal(smartFpsCap32({ preset: 'lite' }).fps, 30);
+  assert.equal(smartFpsCap32({ preset: 'lite', fpsParam: '120' }).fps, 30);
+  assert.equal(smartFpsCap32({ preset: 'lite' }).waitMs, 1000 / 30);
+  assert.equal(smartFpsCap32({ preset: 'lite', idleMs: 59999 }).fps, 30);
+  // Rảnh ≥ 60 s hoặc bật tiết kiệm → 15, thắng preset.
+  assert.equal(smartFpsCap32({ preset: 'lite', idleMs: 60000 }).fps, 15);
+  assert.equal(smartFpsCap32({ preset: 'high', idleMs: 60000 }).fps, 15);
+  assert.equal(smartFpsCap32({ preset: 'high', idleMs: 120000 }).fps, 15);
+  assert.equal(smartFpsCap32({ preset: 'high', savePower: true, idleMs: 0 }).fps, 15);
+  assert.equal(smartFpsCap32({ preset: 'high', savePower: true }).waitMs, 1000 / 15);
 });
 
 test('dt khung: tính dt THỰC từ lần vẽ trước, kẹp 0,25 s (giữ kẹp của city-traffic-31.js)', () => {

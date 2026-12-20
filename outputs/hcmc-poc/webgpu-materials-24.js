@@ -21,7 +21,7 @@ import { DENSITY_STORAGE_KEY, anisotropyForMode, createModeController, modeById,
 import { createTraffic31 } from './city-traffic-31.js?v=32c';
 import { sceneQuery32, sceneView32 } from './scene-context-32.js?v=32a';
 import {
-  QUALITY_PRESET_32_VERSION, activeQualityRuntime32, applyQualityDom32, classifyAdapter32,
+  QUALITY_PRESET_32_VERSION, activeQualityPreset32, activeQualityRuntime32, applyQualityDom32, classifyAdapter32,
   onQualityPresetChange32, resolveQualityChoice32, resolveQualityPreset32, safeStorage32, startQualityRuntime32
 } from './quality-preset-32.js?v=32a';
 
@@ -1259,7 +1259,8 @@ materialStatus.visualRuntime={
 };
 
 let lastTime=performance.now(),frameCount=0,fpsTime=lastTime,lastLabel=0;
-// PERF-2: trần FPS khi app=smart — 30 FPS; không thao tác 60 s hoặc bật tiết kiệm tài nguyên → 15 FPS.
+// PERF-2 + M2-PERF: trần FPS khi app=smart theo preset — High không trần (hoặc ?fps=60|120), Lite 30;
+// không thao tác 60 s hoặc bật tiết kiệm tài nguyên → 15 FPS.
 // Logic thuần ở smartMod.smartFpsCap32 (Node-testable); vòng vẽ đọc idleMs/savePower qua đối tượng này.
 const smartFrame=(()=>{let lastInteraction=performance.now(),savePower=false,lastDraw=null;const mark=()=>{lastInteraction=performance.now();};if(isSmart32&&typeof window!=='undefined'&&window.addEventListener){window.addEventListener('pointerdown',mark,{passive:true});window.addEventListener('pointermove',mark,{passive:true});window.addEventListener('keydown',mark,{passive:true});window.addEventListener('wheel',mark,{passive:true});}return{lastInteraction:()=>lastInteraction,setSave:v=>{savePower=!!v;},isSave:()=>savePower,lastDraw:()=>lastDraw,setLastDraw:t=>{lastDraw=t;}};})();
 const overlaps=(a,b,padding=6)=>a.left-padding<b.right&&a.right+padding>b.left&&a.top-padding<b.bottom&&a.bottom+padding>b.top;
@@ -1338,6 +1339,8 @@ function render(now,frameInfo){
   let dt;
   if(isSmart32&&smartMod&&frameInfo&&Number.isFinite(frameInfo.drawDt)){dt=frameInfo.drawDt;lastTime=now;}
   else{dt=Math.min(.05,(now-lastTime)/1000);lastTime=now;}
+  // M2-PERF: đo từng tác vụ khung (camera, sim, nhãn, vẽ) qua scheduler.mark + performance.mark/measure.
+  frameScheduler.mark('camera',()=>{
   if(desired){
     smoothDampVector(target,transitionVelocity,desired.target,.68,dt);
     cameraDistance=smoothDampScalar(transitionState,'distance',desired.distance,.72,dt);
@@ -1357,8 +1360,9 @@ function render(now,frameInfo){
   streetFurniture.update(cameraDistance,nightLevel.value);
   heroCorridor.update(cameraDistance,nightLevel.value,activeView==='corridor');
   identityFacades.update(cameraDistance,activeView);
-  advanceUrbanMotion(now);
-  if(now-lastLabel>120){lastLabel=now;updateLabels();}
+  });
+  frameScheduler.mark('sim',()=>advanceUrbanMotion(now));
+  if(now-lastLabel>120){lastLabel=now;frameScheduler.mark('nhãn',updateLabels);}
   adaptiveQuality.update(dt,cameraDistance,pointerDown||!!desired);
   cityDensity.update(dt,camera.position);
   // Bước I: kích thước texture facade chỉ biết sau khi atlas nạp xong (async) — chép vào mode.status một lần.
@@ -1367,8 +1371,10 @@ function render(now,frameInfo){
     materialStatus.mode.textures.mask=materialStatus.identityFacades.maskSize||null;
   }
   renderer.info?.reset?.();
-  if(visualPipeline&&!pipelineFault){try{visualPipeline.render();}catch(error){pipelineFault=true;materialStatus.visualRuntime.pipeline='direct fallback after compile failure';materialStatus.visualRuntime.error=String(error?.message||error);console.warn('City Visual Runtime 30 pipeline failed; switching to direct rendering.',error);renderer.render(scene,camera);}}
-  else renderer.render(scene,camera);
+  frameScheduler.mark('vẽ',()=>{
+    if(visualPipeline&&!pipelineFault){try{visualPipeline.render();}catch(error){pipelineFault=true;materialStatus.visualRuntime.pipeline='direct fallback after compile failure';materialStatus.visualRuntime.error=String(error?.message||error);console.warn('City Visual Runtime 30 pipeline failed; switching to direct rendering.',error);renderer.render(scene,camera);}}
+    else renderer.render(scene,camera);
+  });
   frameCount++;
   if(now-fpsTime>1000){const fps=Math.round(frameCount*1000/(now-fpsTime));frameCount=0;fpsTime=now;$('#fps').textContent=fps;const triangles=renderer.info?.render?.triangles??0;$('#triangles').textContent=triangles>1e6?`${(triangles/1e6).toFixed(1)}M`:Math.round(triangles/1000)+'K';materialStatus.fps=fps;materialStatus.meshes=sceneMeshCount;materialStatus.triangles=triangles||null;Object.assign(materialStatus.region,{triangles:triangles||null,drawCalls:renderer.info?.render?.drawCalls??null,fps});
     // T1 (review-I): ghi cả hai số cho mode — tổng pixel texture đã nạp (proxy, ×4 byte khi cần) và bộ nhớ GPU thật
@@ -1382,15 +1388,23 @@ setProgress(94,'Đang nạp pipeline GPU lần đầu…');
 // M2-LOOP: một scheduler duy nhất chạy trong renderer.setAnimationLoop; render là tác vụ draw chịu trần FPS.
 const {getSharedFrameScheduler32}=await import('./frame-scheduler-32.js?v=32a');
 const frameScheduler=getSharedFrameScheduler32();
+const smartFpsCapNow32=()=>((isSmart32&&smartMod)?smartMod.smartFpsCap32({preset:activeQualityPreset32().id,fpsParam:params.get('fps'),savePower:smartFrame.isSave(),idleMs:performance.now()-smartFrame.lastInteraction()}):null);
 frameScheduler.configure({
   drawDtClampS:.25,
-  getCap:()=>(isSmart32&&smartMod)?smartMod.smartFpsCap32({savePower:smartFrame.isSave(),idleMs:performance.now()-smartFrame.lastInteraction()}):null
+  getCap:()=>smartFpsCapNow32()
 });
 frameScheduler.add('every-frame',render,{draw:true});
 renderer.setAnimationLoop(frameScheduler.frame);
-// PERF-2: khi app=smart, gắn xử lý tab ẩn (sim vẫn chạy) và công tắc "Tiết kiệm tài nguyên".
+// PERF-2 + M2-PERF: trần FPS theo preset, tab ẩn, công tắc Tiết kiệm và monitor tài nguyên.
+let resourceMonitor=null;
+const manualHigh32=qualityChoice.mode==='preset'&&qualityChoice.choice==='high'&&qualityChoice.source!=='default';
 if(isSmart32&&smartApp&&smartMod){try{const hiddenTab=smartMod.installHiddenTab32(smartApp,{traffic});window.__perf2_hiddenTab=hiddenTab;}catch(e){console.warn('PERF-2 hidden:',e);}try{const saver=smartMod.installResourceSaver32(smartApp,{root:document,onApply:on=>{smartFrame.setSave(on);if(on){smartMod.applyResourceSaver32({renderer,modeController,setSave:smartFrame.setSave,innerWidth,innerHeight});}else{smartMod.clearResourceSaver32({renderer,modeController,setSave:smartFrame.setSave,pixelRatio:Math.min(devicePixelRatio,visualQuality.maxPixelRatio),innerWidth,innerHeight});}}});window.__perf2_saver=saver;
-try{const monitor=smartMod.installResourceMonitor32(smartApp,{root:document,saver,capFpsOf:()=>smartMod.smartFpsCap32({savePower:smartFrame.isSave(),idleMs:performance.now()-smartFrame.lastInteraction()}).fps});window.__perf2_monitor=monitor;}catch(e){console.warn('PERF-2 monitor:',e);}}catch(e){console.warn('PERF-2 saver:',e);}}
+try{resourceMonitor=smartMod.installResourceMonitor32(smartApp,{root:document,saver,capFpsOf:()=>{const cap=smartFpsCapNow32();return cap?cap.fps:30;},presetOf:()=>activeQualityPreset32().id,manualHigh:manualHigh32});window.__perf2_monitor=resourceMonitor;}catch(e){console.warn('PERF-2 monitor:',e);}}catch(e){console.warn('PERF-2 saver:',e);}}
+// M2-PERF: window.__perf32.summary() — FPS, p95, tác vụ nặng nhất, số lần bật Tiết kiệm.
+window.__perf32={
+  summary(){const base=typeof frameScheduler.stats==='function'?frameScheduler.stats():{};const mon=resourceMonitor&&typeof resourceMonitor.stats==='function'?resourceMonitor.stats():{saveActivations:0,suggestCount:0};let capFps=null;try{const cap=smartFpsCapNow32();capFps=cap?cap.fps:null;}catch{capFps=null;}return {...base,saverActivations:mon.saveActivations??0,saverSuggestions:mon.suggestCount??0,saverActive:smartFrame.isSave(),preset:activeQualityPreset32().id,capFps,manualHigh:manualHigh32};},
+  reset(){if(typeof frameScheduler.resetStats==='function')frameScheduler.resetStats();}
+};
 if(smartApp){
   // Bảng điều khiển là nơi bắt buộc phải có: nếu HUD của trạm không dựng được (backend/capture lỗi),
   // tạo host tối thiểu để tab "Đèn & dự báo" và "Thử & spawn" vẫn mở được.

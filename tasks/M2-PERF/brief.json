@@ -1,0 +1,21 @@
+{
+  "task": "M2-PERF",
+  "role": "code",
+  "branch": "plan12/m2-perf",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m2-perf",
+  "baseSha": "8c8c0e19887582a00a861522ff28e49a7ca9fd09",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M2-PERF"],
+  "writablePaths": [
+    "outputs/hcmc-poc/smart-app-32.js",
+    "outputs/hcmc-poc/resource-monitor-32.js",
+    "outputs/hcmc-poc/frame-scheduler-32.js",
+    "outputs/hcmc-poc/webgpu-materials-24.js",
+    "outputs/hcmc-poc/test/",
+    "tasks/M2-PERF/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "rAF 100 Hz với trần 30 FPS và lịch tích luỹ nextDue += interval: phải vẽ 30 khung/giây (28–30), không rơi xuống 25 như so sánh 'đã qua ≥ interval'; lệch quá một khung thì bám lại theo đồng hồ.",
+  "firstCheck": "npm run check"
+}
