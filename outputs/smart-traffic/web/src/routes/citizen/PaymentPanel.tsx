@@ -63,7 +63,7 @@ export function PaymentPanel({ profileId, violation, adapter, onData, onPaid }: 
   };
 
   const account = treasuryAccount();
-  const amount = payableAmount(violation.penalty);
+  const amount = payableAmount(violation);
   const reference = `NP ${violation.id}`;
 
   return (

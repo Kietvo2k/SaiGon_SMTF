@@ -1,0 +1,26 @@
+{
+  "task": "M3-COUNTERS",
+  "role": "code",
+  "branch": "plan12/m3-counters",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-counters",
+  "baseSha": "753aa1619f869fec10b0177c14ba0cfe4999fafa",
+  "specVersion": "plan-2026-12",
+  "requirements": [
+    "M3-CITIZEN"
+  ],
+  "writablePaths": [
+    "outputs/smart-traffic/web/src/data/citizen.ts",
+    "outputs/smart-traffic/web/src/data/officer.ts",
+    "outputs/smart-traffic/web/src/routes/citizen/",
+    "outputs/smart-traffic/web/src/routes/officer/",
+    "outputs/smart-traffic/web/src/i18n/",
+    "outputs/smart-traffic/web/tsconfig.json",
+    "outputs/smart-traffic/web/vite.config.ts",
+    "shared/package.json",
+    "tasks/M3-COUNTERS/"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Vi phạm cancelled/dismissed không vào tổng tiền; tổng tiền chỉ cộng vi phạm còn hiệu lực; Cần nộp kèm số tiền sumDueAmount; Hoàn tất bằng số biên lai; hồ sơ mẫu có vi phạm notified đã xác minh thì có nút Nộp phạt VietQR và QR có CRC đúng.",
+  "firstCheck": "cd outputs/smart-traffic/web && node node_modules/typescript/bin/tsc --noEmit && node node_modules/vitest/vitest.mjs run"
+}

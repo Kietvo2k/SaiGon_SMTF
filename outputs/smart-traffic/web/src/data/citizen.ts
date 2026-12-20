@@ -30,10 +30,17 @@ import type {
 import { normalizeLookupPlate } from '../lib/lookup';
 import type { PublicAlertsView } from '../lib/alerts';
 import {
+  fineAmountOf,
+  isDue,
+  isPaymentAllowed,
+  summarizeCounters,
+  type ViolationCounters,
+} from '@smtf/shared/rules';
+import {
   createLocalPaymentQR,
   type PaymentAccount,
   type PaymentQRResult,
-} from '../routes/citizen/payment-qr-bridge.mjs';
+} from '../../../../../shared/ports/payment-qr.ts';
 
 export type VehicleClassId = 'car' | 'motorbike' | (string & {});
 
@@ -84,6 +91,7 @@ export type CitizenViolation = {
   camera_id: string | null;
   penalty: CitizenPenalty;
   evidence: CitizenEvidence[];
+  excess_kmh?: number;
   can_pay: boolean;
   can_complain: boolean;
 };
@@ -120,15 +128,8 @@ export type CitizenNotification = {
   created_at: string;
 };
 
-export type CitizenCounters = {
-  need_pay: number;
-  pending_review: number;
-  completed: number;
-  total_amount: number;
-  points_deducted: number;
-  points_remaining: number;
-  total_violations: number;
-};
+// Mọi bộ đếm tiền/vi phạm lấy từ shared/rules/counters; web không tự cộng hay tự đếm lại.
+export type CitizenCounters = ViolationCounters;
 
 export type CitizenDashboardData = {
   profile: CitizenProfile;
@@ -239,46 +240,13 @@ export function resolveCatalogPenalty(code: string, vehicleClass: string, excess
   return toPenalty(rule);
 }
 
-/** Số tiền thu theo mức thấp nhất của khung phạt đã xác minh trong catalog. */
-export function payableAmount(penalty: CitizenPenalty | null | undefined): number {
-  if (!penalty || penalty.verified !== true) return 0;
-  const min = penalty.vnd_min;
-  if (typeof min !== 'number' || !Number.isFinite(min) || min <= 0) return 0;
-  return Math.trunc(min);
+/** Số tiền thu của một vi phạm: một đường tính từ shared/rules/counters (`fineAmountOf`). */
+export function payableAmount(violation: CitizenViolation | null | undefined): number {
+  return fineAmountOf(violation);
 }
 
 export function isPayableStatus(status: string): boolean {
-  return status === 'notified';
-}
-
-// TODO(M1-RULES): thay bằng bộ đếm/truy vấn chung trong shared/rules/counters khi lát M1-RULES có trên main.
-// Mọi bộ đếm trên giao diện (cần nộp, chờ xác minh, hoàn tất, tổng tiền, điểm GPLX) chỉ đi qua hàm này.
-export function computeCounters(violations: readonly CitizenViolation[], payments: readonly CitizenPayment[]): CitizenCounters {
-  let needPay = 0;
-  let pendingReview = 0;
-  let totalAmount = 0;
-  let pointsDeducted = 0;
-  const chargedStatuses = new Set(['confirmed', 'notified', 'paid', 'disputed', 'appealed', 'upheld']);
-  for (const violation of violations) {
-    if (violation.status === 'notified') {
-      needPay += 1;
-      totalAmount += payableAmount(violation.penalty);
-    }
-    if (violation.status === 'needs_review') pendingReview += 1;
-    if (chargedStatuses.has(violation.status)) {
-      const points = violation.penalty.license_deduction_points;
-      if (typeof points === 'number' && Number.isFinite(points) && points > 0) pointsDeducted += points;
-    }
-  }
-  return {
-    need_pay: needPay,
-    pending_review: pendingReview,
-    completed: payments.length,
-    total_amount: totalAmount,
-    points_deducted: pointsDeducted,
-    points_remaining: Math.max(0, 12 - pointsDeducted),
-    total_violations: violations.length,
-  };
+  return isPaymentAllowed(status);
 }
 
 export type PenaltyScheduleTier = 'over' | 'from' | 'low' | null;
@@ -373,7 +341,7 @@ function makeSampleViolation(input: SampleViolationInput): CitizenViolation {
   const junction = JUNCTIONS.find(item => item.id === input.junctionId);
   const penalty = resolveCatalogPenalty(input.code, input.vehicleClass, input.excessKmh);
   const evidenceKinds = input.evidenceKinds ?? ['before', 'after', 'plate_crop'];
-  return {
+  const violation: CitizenViolation = {
     id: input.id,
     violation_code: input.code,
     violation_label: VIOLATION_LABELS[input.code] ?? input.code,
@@ -385,9 +353,12 @@ function makeSampleViolation(input: SampleViolationInput): CitizenViolation {
     camera_id: input.cameraId,
     penalty,
     evidence: makeEvidence(input.plate, input.cameraId, input.occurredAt, evidenceKinds),
-    can_pay: isPayableStatus(input.status) && payableAmount(penalty) > 0,
+    ...(input.excessKmh != null ? { excess_kmh: input.excessKmh } : {}),
+    can_pay: false,
     can_complain: isPayableStatus(input.status),
   };
+  violation.can_pay = isDue(violation) && payableAmount(violation) > 0;
+  return violation;
 }
 
 function scenarioPlate(plate: string, boundAt: string): LinkedPlate {
@@ -399,7 +370,7 @@ function makeSamplePayment(id: string, violation: CitizenViolation, createdAt: s
   return {
     id,
     violation_id: violation.id,
-    amount_vnd: payableAmount(violation.penalty),
+    amount_vnd: payableAmount(violation),
     status: 'recorded',
     created_at: createdAt,
     method: 'vietqr',
@@ -762,7 +733,7 @@ function dashboardFor(state: SampleProfileState): CitizenDashboardData {
     payments: cloneData(payments),
     complaints: cloneData(state.complaints),
     notifications: cloneData(notifications),
-    counters: computeCounters(violations, payments),
+    counters: summarizeCounters(violations),
   };
 }
 
@@ -842,7 +813,7 @@ export function createSampleCitizenAdapter(): CitizenDataPort {
       const violation = state.violations.find(item => item.id === violationId);
       if (!violation) throw new CitizenDataError('NOT_FOUND', 'Không tìm thấy vi phạm');
       if (violation.status !== 'notified') throw new CitizenDataError('NOT_PAYABLE', 'Chỉ nộp được khi vi phạm đã được thông báo');
-      const amount = payableAmount(violation.penalty);
+      const amount = payableAmount(violation);
       if (amount <= 0) throw new CitizenDataError('PENALTY_UNAVAILABLE', 'Mức phạt chưa được xác minh');
       const short = sampleShortId(profileId);
       let id = `PM-${short}-${String(state.payments.length + 1).padStart(2, '0')}`;
@@ -917,7 +888,7 @@ export function createSampleCitizenAdapter(): CitizenDataPort {
       const violation = state.violations.find(item => item.id === violationId);
       if (!violation) throw new CitizenDataError('NOT_FOUND', 'Không tìm thấy vi phạm');
       if (violation.status !== 'notified') throw new CitizenDataError('NOT_PAYABLE', 'Chỉ nộp được khi vi phạm đã được thông báo');
-      const amount = payableAmount(violation.penalty);
+      const amount = payableAmount(violation);
       if (amount <= 0) throw new CitizenDataError('PENALTY_UNAVAILABLE', 'Mức phạt chưa được xác minh');
       return buildPaymentQr(amount, `NP ${violation.id}`);
     },
@@ -1007,21 +978,27 @@ export function createApiCitizenAdapter(token: string | null, onUnauthorized?: (
           };
         }
       }));
+      const rawDetail = detail as (CitizenViolationDetail & { vehicle_class?: string; excess_kmh?: number }) | null;
+      const rawItem = item as CitizenViolationItem & { vehicle_class?: string; excess_kmh?: number };
+      const excessKmh = typeof rawDetail?.excess_kmh === 'number' ? rawDetail.excess_kmh
+        : typeof rawItem.excess_kmh === 'number' ? rawItem.excess_kmh : undefined;
       const violation: CitizenViolation = {
         id: item.id,
         violation_code: item.violation_code,
         violation_label: item.violation_label || VIOLATION_LABELS[item.violation_code as ViolationCode] || item.violation_code,
         status,
         plate: item.plate,
-        vehicle_class: '',
+        vehicle_class: rawDetail?.vehicle_class ?? rawItem.vehicle_class ?? '',
         occurred_at: item.occurred_at,
         node_label: item.node_label ?? '',
         camera_id: detail?.camera_id ?? null,
         penalty,
         evidence: (detail?.evidence ?? []).map(e => ({ kind: e.kind, url: resolveEvidenceUrl(e.url) })),
-        can_pay: status === 'notified' && detail?.can_pay === true && payableAmount(penalty) > 0,
+        ...(excessKmh != null ? { excess_kmh: excessKmh } : {}),
+        can_pay: false,
         can_complain: status === 'notified' && detail?.can_complain === true,
       };
+      violation.can_pay = isDue(violation) && detail?.can_pay === true && payableAmount(violation) > 0;
       return { violation, complaints };
     }));
 
@@ -1037,7 +1014,7 @@ export function createApiCitizenAdapter(token: string | null, onUnauthorized?: (
       .map(item => recordedPayments.get(item.id) ?? {
         id: `PM-${item.id}`,
         violation_id: item.id,
-        amount_vnd: payableAmount(item.penalty),
+        amount_vnd: payableAmount(item),
         status: 'recorded',
         created_at: '',
         method: 'vietqr',
@@ -1068,7 +1045,7 @@ export function createApiCitizenAdapter(token: string | null, onUnauthorized?: (
       payments,
       complaints,
       notifications,
-      counters: computeCounters(violations, payments),
+      counters: summarizeCounters(violations),
     };
     lastData = data;
     return cloneData(data);
@@ -1106,7 +1083,7 @@ export function createApiCitizenAdapter(token: string | null, onUnauthorized?: (
       const violation = data.violations.find(item => item.id === violationId);
       if (!violation) throw new CitizenDataError('NOT_FOUND', 'Không tìm thấy vi phạm');
       if (violation.status !== 'notified') throw new CitizenDataError('NOT_PAYABLE', 'Chỉ nộp được khi vi phạm đã được thông báo');
-      const amount = payableAmount(violation.penalty);
+      const amount = payableAmount(violation);
       if (amount <= 0) throw new CitizenDataError('PENALTY_UNAVAILABLE', 'Mức phạt chưa được xác minh');
       // TODO(M1-FUNCTIONS): đổi sang POST /api/payments qua TrafficTransport/Vercel Function khi có.
       await api.post(`/citizen/violations/${encodeURIComponent(violationId)}/pay`, { confirm: true });
@@ -1158,7 +1135,7 @@ export function createApiCitizenAdapter(token: string | null, onUnauthorized?: (
       const violation = data.violations.find(item => item.id === violationId);
       if (!violation) throw new CitizenDataError('NOT_FOUND', 'Không tìm thấy vi phạm');
       if (violation.status !== 'notified') throw new CitizenDataError('NOT_PAYABLE', 'Chỉ nộp được khi vi phạm đã được thông báo');
-      const amount = payableAmount(violation.penalty);
+      const amount = payableAmount(violation);
       if (amount <= 0) throw new CitizenDataError('PENALTY_UNAVAILABLE', 'Mức phạt chưa được xác minh');
       return buildPaymentQr(amount, `NP ${violation.id}`);
     },

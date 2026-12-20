@@ -153,11 +153,11 @@ export function DashboardContent({
         sampleIndex={sampleMode ? selectedSummary?.index ?? null : null}
       />
 
-      <Counters counters={data.counters} />
+      <Counters counters={data.counters} receipts={data.payments.length} />
 
       <div className="flex justify-end">
         <Button type="button" variant="outline" size="sm" onClick={() => setView({ kind: 'receipts' })}>
-          {t('citizen.receipt.openList', { n: data.counters.completed })}
+          {t('citizen.receipt.openList', { n: data.payments.length })}
         </Button>
       </div>
 

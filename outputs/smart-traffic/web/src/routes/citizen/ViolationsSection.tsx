@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, ImageOff } from 'lucide-react';
+import { ChevronRight, ImageOff, QrCode } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -118,7 +118,18 @@ export function ViolationsSection({ violations, onOpen }: Props) {
                       {violation.status === 'needs_review' && (
                         <p className="text-xs text-muted-foreground">{t('citizen.violations.needsReviewNote')}</p>
                       )}
-                      <div className="pt-1">
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {violation.status === 'notified' && violation.can_pay && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            data-testid={`pay-${violation.id}`}
+                            onClick={() => onOpen(violation.id)}
+                          >
+                            <QrCode className="h-4 w-4" aria-hidden="true" />
+                            {t('citizen.pay.title')}
+                          </Button>
+                        )}
                         <Button type="button" variant="outline" size="sm" onClick={() => onOpen(violation.id)}>
                           {t('citizen.violations.viewDetail')}
                           <ChevronRight className="h-4 w-4" aria-hidden="true" />

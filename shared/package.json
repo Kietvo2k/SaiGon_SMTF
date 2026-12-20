@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./catalog": "./gen/catalog.ts"
+    "./catalog": "./gen/catalog.ts",
+    "./rules": "./rules/index.ts"
   }
 }
