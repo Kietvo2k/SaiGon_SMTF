@@ -1298,3 +1298,232 @@ test('GET /api/public/lookup: cần token (kể cả ẩn danh), chỉ trả vi 
   assert.equal(none.status, 200);
   assert.deepEqual(none.body.items, []);
 });
+
+// ---------- M3-ROUTES: tự đăng ký công dân, gắn/bỏ gắn biển, từ chối cán bộ ----------
+
+async function newEmailUser(uid) {
+  try { await auth.getUser(uid); } catch {
+    await auth.createUser({ uid, email: `${uid}@smtf.demo`, password: PASSWORD, displayName: `Người dùng ${uid}`, emailVerified: true });
+  }
+  tokenCache.delete(uid);
+}
+
+async function newCitizen(uid) {
+  await newEmailUser(uid);
+  const registered = await call('POST', '/api/citizens/register', { as: uid, body: { display_name: `Công dân ${uid}` } });
+  assert.equal(registered.status, 200, registered.text);
+  tokenCache.delete(uid); // claim mới chỉ có trong token cấp lại
+}
+
+test('POST /api/citizens/register: cấp hồ sơ và claim citizen, chặn ẩn danh/vai trò khác/đầu vào sai, gọi lại idempotent', async () => {
+  const body = { display_name: 'Lê Văn Mới' };
+  assert.equal((await call('POST', '/api/citizens/register', { body })).status, 401);
+  assert.equal((await call('GET', '/api/citizens/register', { as: 'citizen1' })).status, 405);
+
+  const anon = await call('POST', '/api/citizens/register', { token: await anonymousIdToken(), body });
+  assert.equal(anon.status, 403);
+  assert.equal(anon.body.error.detail.reason_code, 'ANONYMOUS_FORBIDDEN');
+  for (const uid of ['officer1', 'commander1', 'admin1']) {
+    const staff = await call('POST', '/api/citizens/register', { as: uid, body });
+    assert.equal(staff.status, 409, `${uid} đã có vai trò khác`);
+    assert.equal(staff.body.error.code, 'CONFLICT');
+  }
+
+  await newEmailUser('reg-new1');
+  for (const bad of [{}, { display_name: '   ' }, { display_name: 42 }, { display_name: 'x'.repeat(121) }]) {
+    const res = await call('POST', '/api/citizens/register', { as: 'reg-new1', body: bad });
+    assert.equal(res.status, 422, JSON.stringify(bad));
+  }
+  assert.equal((await db.collection('profiles').doc('reg-new1').get()).exists, false, 'đầu vào sai không tạo hồ sơ');
+  assert.equal((await auth.getUser('reg-new1')).customClaims?.role, undefined);
+
+  const baseSeq = await latestSeq();
+  resetFirestoreOps();
+  const ok = await call('POST', '/api/citizens/register', { as: 'reg-new1', body });
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(ok.body.role, 'citizen');
+  assert.equal(ok.body.created, true);
+  assert.equal(ok.body.seq, baseSeq + 1);
+  assert.ok(firestoreOps.reads <= 6 && firestoreOps.writes <= 3, `register dùng ${firestoreOps.reads} đọc / ${firestoreOps.writes} ghi`);
+  const profile = (await db.collection('profiles').doc('reg-new1').get()).data();
+  assert.equal(profile.fullName, 'Lê Văn Mới');
+  assert.deepEqual(profile.linkedPlates, []);
+  assert.equal(profile.points, 12);
+  assert.equal((await auth.getUser('reg-new1')).customClaims?.role, 'citizen');
+  const events = await eventsFor('reg-new1');
+  assert.deepEqual(events.map(event => event.type), ['citizen.registered']);
+
+  // Token cấp lại có claim; gọi lại không ghi đè hồ sơ và không sinh sự kiện mới.
+  tokenCache.delete('reg-new1');
+  await db.collection('profiles').doc('reg-new1').update({ fullName: 'Tên đã đổi' });
+  const again = await call('POST', '/api/citizens/register', { as: 'reg-new1', body });
+  assert.equal(again.status, 200, again.text);
+  assert.equal(again.body.created, false);
+  assert.equal((await db.collection('profiles').doc('reg-new1').get()).get('fullName'), 'Tên đã đổi');
+  assert.equal((await eventsFor('reg-new1')).length, 1);
+
+  // Hồ sơ cán bộ chờ duyệt thì không đăng ký công dân cùng lúc.
+  await newEmailUser('reg-pending');
+  assert.equal((await call('POST', '/api/officers/register', { as: 'reg-pending', body: { identityNumber: 'CB-7001' } })).status, 200);
+  assert.equal((await call('POST', '/api/citizens/register', { as: 'reg-pending', body })).status, 409);
+});
+
+test('gắn biển: chuẩn hoá, một biển một chủ, giới hạn 5, sai vai trò và đầu vào sai', async () => {
+  await newCitizen('plate-a');
+  await newCitizen('plate-b');
+  const bind = (as, plate) => call('POST', '/api/citizens/plates', { as, body: { plate } });
+  const linked = async uid => (await db.collection('profiles').doc(uid).get()).data().linkedPlates;
+
+  assert.equal((await call('POST', '/api/citizens/plates', { body: { plate: '51K-222.22' } })).status, 401);
+  assert.equal((await call('GET', '/api/citizens/plates', { as: 'plate-a' })).status, 405);
+  assert.equal((await bind('officer1', '51K-222.22')).status, 403);
+  assert.equal((await bind('admin1', '51K-222.22')).status, 403);
+  const anon = await call('POST', '/api/citizens/plates', { token: await anonymousIdToken(), body: { plate: '51K-222.22' } });
+  assert.equal(anon.status, 403);
+
+  for (const bad of [undefined, '', 'ABC', '51K-2222', '<script>', '59X123456', 12345]) {
+    const res = await bind('plate-a', bad);
+    assert.equal(res.status, 422, `biển ${JSON.stringify(bad)} phải bị từ chối`);
+    assert.equal(res.body.error.code, 'VALIDATION');
+  }
+  assert.deepEqual(await linked('plate-a'), []);
+
+  const baseSeq = await latestSeq();
+  resetFirestoreOps();
+  const first = await bind('plate-a', '51K-222.22');
+  assert.equal(first.status, 200, first.text);
+  assert.deepEqual(first.body.linked_plates, ['51K-222.22']);
+  assert.equal(first.body.max_plates, 5);
+  assert.equal(first.body.seq, baseSeq + 1);
+  assert.ok(firestoreOps.reads <= 6 && firestoreOps.writes <= 3, `gắn biển dùng ${firestoreOps.reads} đọc / ${firestoreOps.writes} ghi`);
+  assert.deepEqual(await linked('plate-a'), ['51K-222.22']);
+  assert.deepEqual((await eventsFor('plate-a')).map(event => event.type), ['citizen.registered', 'citizen.plate_linked']);
+
+  // Nhập viết liền/chữ thường được chuẩn hoá; xe máy có dấu cách.
+  const lower = await bind('plate-a', ' 51k33333 ');
+  assert.equal(lower.status, 200, lower.text);
+  assert.equal(lower.body.plate, '51K-333.33');
+  const moto = await bind('plate-a', '59-X1 234.56');
+  assert.equal(moto.status, 200, moto.text);
+  assert.deepEqual(await linked('plate-a'), ['51K-222.22', '51K-333.33', '59-X1 234.56']);
+
+  // Trùng biển của chính mình, biển của người khác (cả biển seed chưa có chỉ mục riêng).
+  const dup = await bind('plate-a', '51K-222.22');
+  assert.equal(dup.status, 409);
+  assert.equal(dup.body.error.detail.reason_code, 'PLATE_ALREADY_BOUND');
+  for (const plate of ['51K-222.22', '51K-333.33', '51K-888.88']) {
+    const taken = await bind('plate-b', plate);
+    assert.equal(taken.status, 409, plate);
+    assert.equal(taken.body.error.detail.reason_code, 'PLATE_TAKEN');
+  }
+  assert.deepEqual(await linked('plate-b'), []);
+
+  // Giới hạn 5 biển mỗi người.
+  assert.equal((await bind('plate-a', '51K-444.44')).status, 200);
+  assert.equal((await bind('plate-a', '51K-555.55')).status, 200);
+  const sixth = await bind('plate-a', '51K-666.66');
+  assert.equal(sixth.status, 409);
+  assert.equal(sixth.body.error.detail.reason_code, 'PLATE_LIMIT');
+  assert.equal((await linked('plate-a')).length, 5);
+
+  // Live công khai không lộ uid hay biển số.
+  const live = JSON.stringify((await rtdb.ref('live/events').get()).val() ?? {});
+  for (const token of ['plate-a', 'plate-b', '51K-222.22', '59-X1 234.56']) {
+    assert.equal(live.includes(token), false, `live/events lộ ${token}`);
+  }
+});
+
+test('gắn biển song song: hai người cùng gắn một biển mới thì đúng một người thắng', async () => {
+  await newCitizen('race-a');
+  await newCitizen('race-b');
+  const results = await Promise.all(['race-a', 'race-b'].map(uid =>
+    call('POST', '/api/citizens/plates', { as: uid, body: { plate: '51K-777.77' } })));
+  const statuses = results.map(res => res.status).sort();
+  assert.deepEqual(statuses, [200, 409], results.map(res => res.text).join(' | '));
+  const owners = await db.collection('profiles').where('linkedPlates', 'array-contains', '51K-777.77').get();
+  assert.equal(owners.size, 1);
+});
+
+test('bỏ gắn biển: chỉ chủ của biển, biển xe máy có dấu cách qua đường dẫn mã hoá, gắn lại được', async () => {
+  await newCitizen('unbind-a');
+  await newCitizen('unbind-b');
+  assert.equal((await call('POST', '/api/citizens/plates', { as: 'unbind-a', body: { plate: '59-X2 345.67' } })).status, 200);
+  assert.equal((await call('POST', '/api/citizens/plates', { as: 'unbind-a', body: { plate: '51K-111.11' } })).status, 200);
+  const del = (as, plate) => call('DELETE', `/api/citizens/plates/${encodeURIComponent(plate)}`, as ? { as } : {});
+
+  assert.equal((await del(null, '51K-111.11')).status, 401);
+  assert.equal((await del('officer1', '51K-111.11')).status, 403);
+  assert.equal((await call('GET', '/api/citizens/plates/51K-111.11', { as: 'unbind-a' })).status, 405);
+  assert.equal((await del('unbind-a', 'ABC')).status, 422);
+  // Người khác hoặc biển chưa gắn: 404, không lộ chủ và không đổi dữ liệu.
+  const other = await del('unbind-b', '51K-111.11');
+  assert.equal(other.status, 404);
+  assert.equal(other.body.error.detail.reason_code, 'PLATE_NOT_BOUND');
+  assert.equal((await del('unbind-a', '51K-999.99')).status, 404);
+  assert.equal((await db.collection('profiles').doc('unbind-a').get()).data().linkedPlates.length, 2);
+  // Biển seed của citizen1 không bỏ gắn được bởi người khác.
+  assert.equal((await del('unbind-a', '51K-888.88')).status, 404);
+  assert.deepEqual((await db.collection('profiles').doc('citizen1').get()).data().linkedPlates, ['51K-888.88']);
+
+  resetFirestoreOps();
+  const baseSeq = await latestSeq();
+  const moto = await del('unbind-a', '59-X2 345.67');
+  assert.equal(moto.status, 200, moto.text);
+  assert.deepEqual(moto.body.linked_plates, ['51K-111.11']);
+  assert.equal(moto.body.seq, baseSeq + 1);
+  assert.ok(firestoreOps.reads <= 4 && firestoreOps.writes <= 3, `bỏ gắn dùng ${firestoreOps.reads} đọc / ${firestoreOps.writes} ghi`);
+  assert.equal((await del('unbind-a', '59-X2 345.67')).status, 404, 'bỏ gắn hai lần: lần hai 404');
+  assert.ok((await eventsFor('unbind-a')).some(event => event.type === 'citizen.plate_unlinked'));
+
+  // Biển đã bỏ gắn thì người khác gắn được.
+  assert.equal((await call('POST', '/api/citizens/plates', { as: 'unbind-b', body: { plate: '59-X2 345.67' } })).status, 200);
+});
+
+test('POST /api/officers/:uid/reject: chỉ admin, hồ sơ pending, không cấp claim, ghi officer.rejected', async () => {
+  await newEmailUser('reject-me');
+  const reg = await call('POST', '/api/officers/register', { as: 'reject-me', body: { identityNumber: 'CB-8001', fullName: 'Hồ Sơ Bị Từ Chối' } });
+  assert.equal(reg.status, 200, reg.text);
+  const reason = { reason: 'Số định danh không khớp' };
+
+  assert.equal((await call('POST', '/api/officers/reject-me/reject', { body: reason })).status, 401);
+  assert.equal((await call('GET', '/api/officers/reject-me/reject', { as: 'admin1' })).status, 405);
+  for (const uid of ['officer1', 'commander1', 'citizen1']) {
+    assert.equal((await call('POST', '/api/officers/reject-me/reject', { as: uid, body: reason })).status, 403, uid);
+  }
+  assert.equal((await call('POST', '/api/officers/reject-me/reject', { token: await anonymousIdToken(), body: reason })).status, 403);
+  for (const bad of [{}, { reason: '  ' }, { reason: 7 }, { reason: 'x'.repeat(501) }]) {
+    assert.equal((await call('POST', '/api/officers/reject-me/reject', { as: 'admin1', body: bad })).status, 422, JSON.stringify(bad));
+  }
+  assert.equal((await call('POST', '/api/officers/khong-co-ho-so/reject', { as: 'admin1', body: reason })).status, 404);
+  assert.equal((await db.collection('officers').doc('reject-me').get()).get('status'), 'pending', 'lỗi không đổi hồ sơ');
+
+  const baseSeq = await latestSeq();
+  resetFirestoreOps();
+  const rejected = await call('POST', '/api/officers/reject-me/reject', { as: 'admin1', body: reason });
+  assert.equal(rejected.status, 200, rejected.text);
+  assert.equal(rejected.body.status, 'rejected');
+  assert.equal(rejected.body.seq, baseSeq + 1);
+  assert.ok(firestoreOps.reads <= 4 && firestoreOps.writes <= 3, `từ chối dùng ${firestoreOps.reads} đọc / ${firestoreOps.writes} ghi`);
+  const doc = (await db.collection('officers').doc('reject-me').get()).data();
+  assert.equal(doc.status, 'rejected');
+  assert.equal(doc.rejected_by, 'admin1');
+  assert.equal(doc.reject_reason, reason.reason);
+  assert.equal((await auth.getUser('reject-me')).customClaims?.role, undefined, 'không cấp claim');
+  const events = await eventsFor('reject-me');
+  assert.ok(events.some(event => event.type === 'officer.rejected' && event.actor === 'admin1'));
+
+  // Đã xử lý thì không từ chối hay duyệt lại.
+  assert.equal((await call('POST', '/api/officers/reject-me/reject', { as: 'admin1', body: reason })).status, 409);
+  assert.equal((await call('POST', '/api/officers/reject-me/approve', { as: 'admin1', body: {} })).status, 409);
+  assert.equal((await auth.getUser('reject-me')).customClaims?.role, undefined);
+  // Người bị từ chối không dùng được route cán bộ.
+  tokenCache.delete('reject-me');
+  assert.equal((await call('POST', '/api/commands', { as: 'reject-me', body: { type: 'signal.phase' } })).status, 403);
+
+  // Đã duyệt thì không từ chối.
+  await newEmailUser('reject-approved');
+  assert.equal((await call('POST', '/api/officers/register', { as: 'reject-approved', body: { identityNumber: 'CB-8002' } })).status, 200);
+  assert.equal((await call('POST', '/api/officers/reject-approved/approve', { as: 'admin1', body: {} })).status, 200);
+  assert.equal((await call('POST', '/api/officers/reject-approved/reject', { as: 'admin1', body: reason })).status, 409);
+  assert.equal((await auth.getUser('reject-approved')).customClaims?.role, 'officer');
+});

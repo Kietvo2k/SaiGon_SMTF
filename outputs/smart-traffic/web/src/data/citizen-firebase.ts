@@ -1,5 +1,6 @@
 // Adapter công dân nối Firebase (M3-WIRE): hồ sơ, vi phạm, biên lai, khiếu nại đọc Firestore theo Rules hiện có;
 // nộp phạt gọi POST /api/payments, khiếu nại ghi complaints rồi POST /api/violations/:id/transition (to: appealed).
+// Gắn/bỏ gắn biển: POST /api/citizens/plates, DELETE /api/citizens/plates/:plate; tự đăng ký: POST /api/citizens/register (M3-ROUTES).
 // Bộ đếm luôn dựng từ cùng danh sách vi phạm bằng shared/rules (summarizeCounters), không tự cộng.
 // Thông báo dựng từ trạng thái vi phạm (chưa có collection riêng); trạng thái đã đọc lưu theo uid ở localStorage.
 
@@ -7,9 +8,11 @@ import { collection, doc, getDoc, getDocs, limit, query, setDoc, where } from 'f
 import { SCENARIO_PLATES, VIOLATION_LABELS, type ViolationCode } from '../../../../../shared/gen/catalog';
 import { isDue, summarizeCounters } from '@smtf/shared/rules';
 import { callApi, getTransport } from '../lib/backend';
+import { apiUrl } from '../lib/config';
 import { toApiError } from '../lib/api';
 import {
   CitizenDataError,
+  PLATE_RE,
   buildPaymentQr,
   cloneData,
   nodeLabelOf,
@@ -31,6 +34,7 @@ import {
   type LinkedPlate,
 } from './citizen';
 
+// Khớp MAX_LINKED_PLATES của server/routes/citizens.ts (catalog chưa có giới hạn này).
 const MAX_PLATES = 5;
 const QUERY_LIMIT = 100;
 const NOTIFY_STATUSES: readonly string[] = ['notified', 'appealed', 'upheld'];
@@ -228,12 +232,9 @@ export function createFirebaseCitizenAdapter(): CitizenDataPort {
     }
   }
 
-  const notSupported = (): never => {
-    throw new CitizenDataError('NOT_SUPPORTED', 'Máy chủ chưa có thao tác gắn hoặc bỏ gắn biển số; dùng biển đã liên kết sẵn trong hồ sơ mẫu.');
-  };
-
   return {
-    canManagePlates: false,
+    canManagePlates: true,
+    requiresRegistrationCode: false,
 
     async listProfiles(): Promise<CitizenProfileSummary[]> {
       return [{ id: 'self', full_name: '', sample_id_number: null }];
@@ -241,12 +242,22 @@ export function createFirebaseCitizenAdapter(): CitizenDataPort {
 
     loadDashboard: () => loadAccountDashboard(),
 
-    async bindPlate(_profileId: string, _input: BindPlateInput): Promise<CitizenDashboardData> {
-      return notSupported();
+    async bindPlate(_profileId: string, input: BindPlateInput): Promise<CitizenDashboardData> {
+      const plate = String(input.plate ?? '').trim().toUpperCase();
+      if (!PLATE_RE.test(plate)) throw new CitizenDataError('PLATE_FORMAT', 'Biển số chưa đúng định dạng');
+      uidOrThrow();
+      await callApi('POST', '/api/citizens/plates', { plate });
+      return loadAccountDashboard();
     },
 
-    async unbindPlate(_profileId: string, _plate: string): Promise<CitizenDashboardData> {
-      return notSupported();
+    async unbindPlate(_profileId: string, plate: string): Promise<CitizenDashboardData> {
+      uidOrThrow();
+      try {
+        await transport.request({ method: 'DELETE', path: apiUrl(`/api/citizens/plates/${encodeURIComponent(plate)}`) });
+      } catch (error) {
+        throw toApiError(error);
+      }
+      return loadAccountDashboard();
     },
 
     async payViolation(_profileId: string, violationId: string): Promise<{ data: CitizenDashboardData; payment: CitizenPayment }> {
@@ -320,4 +331,9 @@ export function createFirebaseCitizenAdapter(): CitizenDataPort {
       return buildPaymentQr(amount, `NP ${violation.id}`);
     },
   };
+}
+
+/** Cấp hồ sơ và vai trò công dân cho tài khoản Firebase vừa tạo (POST /api/citizens/register). */
+export async function registerCitizenOnServer(input: { displayName: string }): Promise<void> {
+  await callApi('POST', '/api/citizens/register', { display_name: input.displayName });
 }

@@ -31,7 +31,8 @@ export function PlatesPanel({ profileId, data, adapter, onData, sampleMode }: Pr
   const manageable = adapter.canManagePlates !== false;
   const full = profile.plates.length >= profile.max_plates;
   const plateOk = PLATE_RE.test(plate.trim());
-  const codeOk = /^\d{8}$/.test(code.trim());
+  const needsCode = adapter.requiresRegistrationCode !== false;
+  const codeOk = !needsCode || /^\d{8}$/.test(code.trim());
 
   const bind = async (event: FormEvent) => {
     event.preventDefault();
@@ -43,7 +44,7 @@ export function PlatesPanel({ profileId, data, adapter, onData, sampleMode }: Pr
       const next = await adapter.bindPlate(profileId, {
         plate: submittedPlate,
         vehicle_class: vehicleClass as VehicleClassId,
-        registration_code: code.trim(),
+        registration_code: needsCode ? code.trim() : '',
       });
       onData(next);
       setFlash({ ok: true, text: t('citizen.plates.bound', { plate: submittedPlate }) });
@@ -143,32 +144,36 @@ export function PlatesPanel({ profileId, data, adapter, onData, sampleMode }: Pr
                     {t('citizen.plates.plateHint')}
                   </p>
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="plate-class">{t('citizen.plates.vehicleClass')}</Label>
-                  <select
-                    id="plate-class"
-                    value={vehicleClass}
-                    onChange={event => setVehicleClass(event.target.value as 'car' | 'motorbike')}
-                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  >
-                    <option value="car">{t('citizen.plates.car')}</option>
-                    <option value="motorbike">{t('citizen.plates.motorbike')}</option>
-                  </select>
-                </div>
+                {needsCode && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="plate-class">{t('citizen.plates.vehicleClass')}</Label>
+                    <select
+                      id="plate-class"
+                      value={vehicleClass}
+                      onChange={event => setVehicleClass(event.target.value as 'car' | 'motorbike')}
+                      className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <option value="car">{t('citizen.plates.car')}</option>
+                      <option value="motorbike">{t('citizen.plates.motorbike')}</option>
+                    </select>
+                  </div>
+                )}
               </div>
               <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-                <div className="space-y-1.5">
-                  <Label htmlFor="plate-code">{t('citizen.plates.registrationCode')}</Label>
-                  <Input
-                    id="plate-code"
-                    value={code}
-                    onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 8))}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    maxLength={8}
-                    required
-                  />
-                </div>
+                {needsCode ? (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="plate-code">{t('citizen.plates.registrationCode')}</Label>
+                    <Input
+                      id="plate-code"
+                      value={code}
+                      onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={8}
+                      required
+                    />
+                  </div>
+                ) : <span />}
                 <Button type="submit" disabled={busy || !plateOk || !codeOk}>
                   {busy ? t('citizen.plates.binding') : t('citizen.plates.bind')}
                 </Button>

@@ -428,7 +428,7 @@ function applicationOf(row: Doc): OfficerApplication {
     status: status === 'approved' ? 'approved' : status === 'rejected' ? 'rejected' : 'pending',
     role: status === 'approved' ? text(row.role) || 'officer' : 'citizen',
     createdAt: text(row.createdAt),
-    decidedAt: text(row.approved_at) || null,
+    decidedAt: text(row.approved_at) || text(row.rejected_at) || null,
   };
 }
 
@@ -443,11 +443,15 @@ async function listApplications(): Promise<OfficerApplication[]> {
   }
 }
 
-async function decideApplication(uid: string, decision: OfficerDecision): Promise<OfficerApplication> {
-  if (decision !== 'approve') {
-    throw new OfficerDataError('NOT_SUPPORTED', 'Máy chủ chưa có thao tác từ chối hồ sơ; chỉ duyệt được.');
+// Lý do mặc định khi quản trị viên từ chối bằng nút (giao diện chưa có ô nhập lý do).
+export const DEFAULT_REJECT_REASON = 'Hồ sơ chưa đủ điều kiện duyệt';
+
+async function decideApplication(uid: string, decision: OfficerDecision, reason?: string): Promise<OfficerApplication> {
+  if (decision === 'approve') {
+    await callApi('POST', `/api/officers/${encodeURIComponent(uid)}/approve`, {});
+  } else {
+    await callApi('POST', `/api/officers/${encodeURIComponent(uid)}/reject`, { reason: reason?.trim() || DEFAULT_REJECT_REASON });
   }
-  await callApi('POST', `/api/officers/${encodeURIComponent(uid)}/approve`, {});
   const list = await listApplications();
   const updated = list.find(item => item.uid === uid);
   if (!updated) throw new OfficerDataError('NOT_FOUND', 'Không tìm thấy hồ sơ đăng ký.');

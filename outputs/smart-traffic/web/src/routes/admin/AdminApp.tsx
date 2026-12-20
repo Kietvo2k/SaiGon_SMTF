@@ -22,7 +22,7 @@ export interface PendingOfficersTableProps {
   applications: OfficerApplication[];
   busyUid: string | null;
   onDecision: (application: OfficerApplication, decision: OfficerDecision) => void;
-  /** false khi máy chủ chưa có thao tác từ chối hồ sơ (chế độ Firebase): ẩn nút Từ chối. */
+  /** false: ẩn nút Từ chối (mặc định hiện; cả chế độ Firebase đã có POST /api/officers/:uid/reject). */
   canReject?: boolean;
 }
 
@@ -368,7 +368,7 @@ export function AdminApp() {
               {t('officer.loadingSession')}
             </p>
           ) : (
-            <PendingOfficersTable applications={visible} busyUid={busyUid} onDecision={decide} canReject={!firebase} />
+            <PendingOfficersTable applications={visible} busyUid={busyUid} onDecision={decide} />
           )}
         </CardContent>
       </Card>
