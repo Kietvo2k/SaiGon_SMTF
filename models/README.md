@@ -3,7 +3,7 @@
 Hợp đồng khe Nhóm B theo [PLAN-2026-12 §8](../docs/agent/PLAN-2026-12.md) và đặc tả
 `AI-01`, `INTEG-01` trong [PUBLIC-DEMO-SPEC](../docs/agent/PUBLIC-DEMO-SPEC.md). Mô hình mặc định
 là YOLOX-Nano 416×416; mô hình khác chỉ được đặt mặc định khi thắng YOLOX-Nano trên bộ
-ground truth độc lập [`models/gt/`](gt/README.md).
+ground truth độc lập [`models/gt/`](gt/README.md). Hiện chưa có `model.onnx` trong khe này: đó là trạng thái chờ mô hình Nhóm B, và nhận diện mặc định là bản code.
 
 ## Cấu trúc một mô hình
 

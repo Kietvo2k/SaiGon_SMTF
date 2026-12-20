@@ -166,4 +166,4 @@ Giá trị khác `local`/`external` gây `PortConfigError` mã `INVALID_PORT_SEL
 
 ## Mô hình nhận diện
 
-Khe mô hình nằm ở `models/<tên>/` (`model.onnx` + `manifest.json`) và được lát `M4-MODEL-SLOT` định nghĩa; đọc `models/README.md` để biết cấu trúc manifest, giấy phép, hash và cách chạy `npm run model:eval <tên>`. Không tải tệp `.onnx` hay dữ liệu lớn tự phát trong buổi làm việc; chờ chủ repo duyệt.
+Khe mô hình nằm ở `models/<tên>/` (`model.onnx` + `manifest.json`) và được lát `M4-MODEL-SLOT` định nghĩa; đọc `models/README.md` để biết cấu trúc manifest, giấy phép, hash và cách chạy `npm run model:eval <tên>`. Không tải tệp `.onnx` hay dữ liệu lớn tự phát trong buổi làm việc; chờ chủ repo duyệt. Hiện khe `models/yolox-nano/` chưa có `model.onnx` (chờ mô hình Nhóm B); nhận diện mặc định là bản code (xem DECISIONS, mục M4-AI-CODE).
