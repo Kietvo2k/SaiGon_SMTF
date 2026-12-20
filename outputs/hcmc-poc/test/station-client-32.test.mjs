@@ -540,7 +540,7 @@ test('bridge: không có emulator/API → transport memory, nhãn "Ngoại tuy�
   assert.equal(stationStatusLabel32({ mode: 'online', role: 'writer' }), STATION_WRITING_LABEL);
 });
 
-test('ngoại tuyến: trạm vẫn chạy sim cục bộ bằng memory transport, gom lô vi phạm + số liệu đoạn + metrics', async () => {
+test('ngoại tuyến: trạm vẫn chạy sim cục bộ bằng memory transport, gom lô vi phạm events; metrics không gọi Function', async () => {
   const clock = makeClock32();
   const batches = [];
   const offline = await createStationTransport32({
@@ -564,9 +564,14 @@ test('ngoại tuyến: trạm vẫn chạy sim cục bộ bằng memory transpor
   client.sendMetrics({ station_id: 'STATION-3D-01', kpi: {} });
   await clock.advance(2000);
   assert.equal(batches.length, 1);
-  assert.equal(batches[0].violations.length, 1);
-  assert.equal(batches[0].segments.length, 1);
-  assert.equal(batches[0].metrics.length, 1);
+  assert.equal(batches[0].events.length, 1);
+  const violation = batches[0].events[0].violation;
+  for (const field of ['id', 'violation_code', 'plate', 'vehicle_class', 'occurred_at', 'node_id', 'camera_id']) {
+    assert.notEqual(violation[field], undefined, `thiếu trường ${field}`);
+  }
+  assert.equal(batches[0].violations, undefined, 'body mới dùng events, không còn violations');
+  assert.equal(batches[0].segments, undefined, 'metrics/số liệu đoạn không đi qua Function');
+  assert.equal(batches[0].metrics, undefined);
   assert.equal(client.stats().queue.duplicates >= 1, true);
   await client.stop();
 });

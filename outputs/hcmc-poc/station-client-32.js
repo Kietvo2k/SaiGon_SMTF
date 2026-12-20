@@ -1,6 +1,7 @@
 // Client trạm (M2-STATION): nói chuyện qua TrafficTransport v2 (shared/transport qua transport-bridge-32.js).
-//   - Gom lô ghi (vi phạm + số liệu đoạn/metrics/khung): tối đa 20 bản ghi hoặc 2 giây/lô, gửi qua `request`
-//     của transport (POST /api/station/batch), thử lại có backoff, không gửi trùng (khoá nhận diện).
+//   - Gom lô vi phạm: tối đa 20 bản ghi hoặc 2 giây/lô, gửi POST /api/station/events với
+//     body `{ events: [{ violation }] }`, thử lại có backoff, không gửi trùng (khoá nhận diện).
+//   - Metrics/số liệu đoạn: ghi thẳng RTDB `live/segments` (gộp tối đa mỗi 5 giây), không gọi Function.
 //   - Lease: chỉ tab giữ `station/lease` mới ghi và ack lệnh; tab khác chỉ đọc, hiện "Đang xem" + nút "Nhận quyền trạm".
 //   - Lệnh: nghe sự kiện `command.created` (hoặc `cmd.*` tương thích), đọc commands/{id} nếu thiếu payload,
 //     bỏ qua lệnh quá 10 giây, áp dụng rồi ack `applied`/`rejected` kèm `reason_code`/`applied_t_sim`.
@@ -12,10 +13,11 @@ import { TRAFFIC_KINDS, createTrafficGeometry31 } from './city-traffic-sim-31.js
 import { VMS_IDS as VMS_IDS_32, VMS_TEXT_MAX } from './catalog-gen.js?v=1';
 import { createBatchQueue32, BATCH_MAX_RECORDS, BATCH_MAX_AGE_MS } from './station-queue-32.js?v=32b';
 import {
-  resolveApiConfig32, readCommandFromTransport32, stationStatusLabel32,
+  resolveApiConfig32, readCommandFromTransport32, stationStatusLabel32, writeRtdbPatch32,
   STATION_OFFLINE_LABEL, STATION_VIEWING_LABEL, STATION_WRITING_LABEL, STATION_BOOTING_LABEL,
-  STATION_BATCH_PATH_32, STATION_AUTH_STORAGE_KEY_32,
+  STATION_BATCH_PATH_32, STATION_EVENTS_PATH_32, STATION_AUTH_STORAGE_KEY_32,
 } from './transport-bridge-32.js?v=1';
+export { STATION_BATCH_PATH_32, STATION_EVENTS_PATH_32 };
 export { VMS_IDS_32, STATION_AUTH_STORAGE_KEY_32 };
 export const TRANSPORT_32_VERSION = 'transport-32a';
 export const STATION_CLIENT_32_VERSION = 'station-client-32b';
@@ -27,14 +29,18 @@ export const METRICS_S = 5;
 export const FRAME_FPS_32 = 2;          // khung stream cho camera đang mở: ≤ 2 fps (≤ 120 req/phút)
 export const COMMAND_TIMEOUT_MS_32 = 10000;
 export const STATION_TOKEN_KEY_32 = 'smart_station_token_32';
+export const METRICS_WRITE_MIN_MS = METRICS_S * 1000;
+export const SEGMENTS_RTDB_PATH_32 = 'live/segments';
+export const VIOLATION_ID_PATTERN_32 = /^[A-Za-z0-9_-]{1,120}$/;
 const LOOPBACK_HOSTS_32 = ['127.0.0.1', 'localhost', '[::1]'];
-// Trường của ViolationIn (mục 4.4). Perception còn sinh thêm trường giao diện (status, review…) — không gửi.
+// Trường của ViolationIn được gửi trong events[].violation (mục 4.4 + hợp đồng POST /api/station/events).
+// Không gửi trường tiền (fine_vnd, points, penalty, ...) hay trường giao diện (status, review, ...).
 const VIOLATION_FIELDS_32 = [
-  'violation_code', 'plate', 'plate_format', 'vehicle_class', 'vehicle_id', 'node_id', 'camera_id',
-  'signal', 'confidence', 'penalty', 'sim', 'cycle_id', 'occurred_at', 'node_osm_id', 'node_label',
-  'road_index', 'lane_index', 'vehicle_color', 'owner_name', 'owner_phone', 'is_scenario_plate',
-  'priority_flag', 'priority_reason', 'ocr_confidence', 'detection'
+  'violation_code', 'plate', 'plate_format', 'vehicle_class', 'vehicle_color', 'vehicle_id',
+  'cycle_id', 'node_id', 'node_osm_id', 'node_label', 'camera_id', 'is_scenario_plate',
+  'owner_name', 'owner_phone', 'confidence', 'sim', 'excess_kmh', 'signal', 'occurred_at'
 ];
+const PAYMENT_FIELDS_32 = ['fine_vnd', 'fine_amount_vnd', 'amount_vnd', 'amount', 'points', 'penalty', 'penalty_vnd', 'total_vnd', 'money'];
 
 // Địa chỉ API cấu hình một chỗ (transport-bridge-32.js đọc DEFAULT_API_BASE từ catalog-gen.js).
 // ?api= chỉ nhận máy cục bộ loopback; tài khoản trạm không bao giờ gửi tới máy khác.
@@ -92,12 +98,56 @@ export function dataUrlToBlob32(dataUrl) {
   return new Blob([arr], { type: mime });
 }
 
-// Thân gửi lên backend: chỉ các trường của ViolationIn; cycle_id lấy từ signal nếu thiếu cấp gốc.
-export function toViolationBody32(rec) {
+// Băm 64 bit gọn (hai nhánh 32 bit) cho id vi phạm tất định theo khoá nhận diện.
+function hashId32(text) {
+  let h1 = 2166136261, h2 = 5381;
+  const s = String(text || '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+    h2 = (Math.imul(h2, 33) ^ c) >>> 0;
+  }
+  return `${h1.toString(36)}${h2.toString(36)}`.slice(0, 24);
+}
+
+// Id vi phạm gửi trong events[].violation: giữ id hợp lệ của bản ghi, nếu thiếu thì sinh tất định từ khoá.
+// Gửi lại cùng vi phạm cho cùng id để server dedup (skipped) thay vì tạo trùng.
+export function violationIdOf32(rec) {
+  const provided = rec && rec.id;
+  if (typeof provided === 'string' && VIOLATION_ID_PATTERN_32.test(provided)) return provided;
+  return `ST-${hashId32(violationKey32(rec || {}))}`;
+}
+
+// Thân vi phạm gửi lên backend: chỉ các trường được phép; luôn có id và occurred_at; không gửi trường tiền.
+export function toViolationBody32(rec, { now = Date.now } = {}) {
   const body = {};
-  for (const k of VIOLATION_FIELDS_32) if (rec[k] !== undefined) body[k] = rec[k];
-  if (body.cycle_id === undefined && rec.signal && rec.signal.cycle_id !== undefined) body.cycle_id = rec.signal.cycle_id;
+  if (!rec || typeof rec !== 'object') {
+    const iso = new Date(typeof now === 'function' ? now() : now).toISOString();
+    return { id: violationIdOf32({}), occurred_at: iso };
+  }
+  for (const k of VIOLATION_FIELDS_32) if (rec[k] !== undefined && rec[k] !== null) body[k] = rec[k];
+  if (typeof rec.id === 'string' && VIOLATION_ID_PATTERN_32.test(rec.id)) body.id = rec.id;
+  if (body.cycle_id === undefined && rec.signal && rec.signal.cycle_id !== undefined && rec.signal.cycle_id !== null) {
+    body.cycle_id = rec.signal.cycle_id;
+  }
+  for (const k of PAYMENT_FIELDS_32) delete body[k];
+  if (!body.occurred_at) {
+    const nowMs = typeof now === 'function' ? now() : Date.now();
+    body.occurred_at = new Date(Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now()).toISOString();
+  }
+  body.id = violationIdOf32(body);
   return body;
+}
+
+// Lời gọi 1 lô sự kiện tới POST /api/station/events (≤ 20 bản ghi/lô).
+export function buildStationEventsBody32(records, { now = Date.now } = {}) {
+  const events = [];
+  for (const rec of records || []) {
+    if (!rec || typeof rec !== 'object') continue;
+    const violation = toViolationBody32(rec.body || rec.violation || rec, { now });
+    events.push({ violation });
+  }
+  return { events };
 }
 
 // Khóa nhận diện vi phạm trên trạm (trùng với (vehicle_id, node_id, cycle_id, code) của backend).
@@ -675,6 +725,59 @@ function isPermanentBatchError32(error) {
   return status >= 400 && status < 500;
 }
 
+export function errorStatus32(error) {
+  const raw = error && (error.status ?? error.statusCode ?? (error.response && error.response.status));
+  const status = Number(raw);
+  return Number.isFinite(status) ? status : 0;
+}
+
+export function errorCode32(error) {
+  if (!error || typeof error !== 'object') return '';
+  const detail = error.detail && typeof error.detail === 'object' ? error.detail : {};
+  const body = error.body && typeof error.body === 'object' ? error.body : {};
+  const inner = body.error && typeof body.error === 'object' ? body.error : body;
+  return String(error.code || error.reasonCode || detail.reason_code || detail.code
+    || inner.reason_code || inner.code || '').trim();
+}
+
+export function isLeaseRequiredError32(error) {
+  const status = errorStatus32(error);
+  const code = errorCode32(error);
+  if (code === 'LEASE_REQUIRED') return true;
+  if (status === 409) return code === '' || /^LEASE/i.test(code);
+  return false;
+}
+
+function violationErrorIndex32(error) {
+  if (!error) return null;
+  const detail = error.detail && typeof error.detail === 'object' ? error.detail : {};
+  const text = [error.message, detail.message, detail.index !== undefined ? `Bản ghi ${detail.index}` : '',
+    typeof error.detail === 'string' ? error.detail : ''].filter(Boolean).join(' ');
+  const match = /Bản ghi\s+(\d+)/i.exec(text) || /events\[(\d+)\]/i.exec(text);
+  if (!match) return null;
+  const index = Number(match[1]);
+  return Number.isInteger(index) && index >= 0 ? index : null;
+}
+
+// Đọc 200 { items, skipped }: trả về tập id đã được đánh dấu đã gửi. Không có trường nào thì coi cả lô đã gửi.
+function ackInfo32(result) {
+  if (!result || typeof result !== 'object') return { explicit: false, ids: new Set(), skipped: 0 };
+  const items = Array.isArray(result.items) ? result.items : null;
+  const skipped = Array.isArray(result.skipped) ? result.skipped : null;
+  if (!items && !skipped) return { explicit: false, ids: new Set(), skipped: 0 };
+  const ids = new Set();
+  const add = value => {
+    if (typeof value === 'string') ids.add(value);
+    else if (value && typeof value === 'object') {
+      if (typeof value.id === 'string') ids.add(value.id);
+      else if (typeof value.violation_id === 'string') ids.add(value.violation_id);
+    }
+  };
+  for (const item of items || []) add(item);
+  for (const item of skipped || []) add(item);
+  return { explicit: true, ids, skipped: skipped ? skipped.length : 0 };
+}
+
 function defaultPagehideTarget32() {
   try {
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') return window;
@@ -714,10 +817,13 @@ export function createStationClient32({
   const statusSubs = new Set();
   const listeners = [];
   const stats = {
-    violationsQueued: 0, violationsSent: 0, batchesSent: 0, batchErrors: 0, deadLetters: 0, segmentsSent: 0,
-    metricsSent: 0, framesSent: 0, commandsApplied: 0, commandsRejected: 0, commandsExpired: 0,
-    commandsIgnored: 0, leaseAcquired: 0, leaseLost: 0,
+    violationsQueued: 0, violationsSent: 0, violationsSkipped: 0, batchesSent: 0, batchErrors: 0, deadLetters: 0,
+    segmentsSent: 0, metricsSent: 0, metricsWrites: 0, metricsErrors: 0, metricsSkipped: 0, framesSent: 0,
+    commandsApplied: 0, commandsRejected: 0, commandsExpired: 0, commandsIgnored: 0,
+    leaseAcquired: 0, leaseLost: 0,
   };
+  const deadLetters = [];
+  const deadLetterKeys = new Set();
   const list = (value) => (Array.isArray(value) ? value.slice() : []);
   const simTimeNow32 = () => {
     try {
@@ -726,6 +832,20 @@ export function createStationClient32({
     } catch { /* bỏ qua */ }
     return 0;
   };
+
+  function addDeadLetter32(rec, violation, error) {
+    const status = errorStatus32(error) || null;
+    const code = errorCode32(error) || (status ? `HTTP_${status}` : 'ERROR');
+    const message = (error && error.message) || 'Lỗi không xác định';
+    const key = `${violation && violation.id ? violation.id : ''}|${status || ''}|${code}`;
+    if (deadLetterKeys.has(key)) return false;
+    deadLetterKeys.add(key);
+    deadLetters.push({
+      record: rec, violation: violation || null, status, code,
+      reason_code: code, reason: message, message, at: now(),
+    });
+    return true;
+  }
 
   const currentLabel = () => {
     if (transportMode === 'offline') return STATION_OFFLINE_LABEL;
@@ -755,37 +875,70 @@ export function createStationClient32({
     if (typeof onStatus === 'function') safeCall32(onStatus, snap, log);
   };
 
+  // ---- Gửi lô vi phạm tới POST /api/station/events: body { events: [{ violation }] } ----
+  // 200: đánh dấu đã gửi theo items + skipped; 409 LEASE_REQUIRED: chuyển "Đang xem", giữ hàng đợi;
+  // 422: bản ghi lỗi vào dead-letter kèm lý do; 5xx/mất mạng: queue tự thử lại có backoff.
   async function sendBatch32(records) {
     if (!activeTransport || typeof activeTransport.request !== 'function') {
       throw new Error('transport chưa sẵn sàng');
     }
-    const violations = [], segments = [], metrics = [], frames = [];
-    for (const rec of records) {
-      if (!rec || typeof rec !== 'object') continue;
-      if (rec.kind === 'violation') {
-        const body = { ...(rec.body || {}) };
-        if (!body.occurred_at) body.occurred_at = new Date(now()).toISOString();
-        if (rec.evidence && rec.evidence.length) body.evidence = list(rec.evidence);
-        violations.push(body);
-      } else if (rec.kind === 'segments' || rec.kind === 'heat') {
-        segments.push(rec.payload);
-      } else if (rec.kind === 'metrics') {
-        metrics.push(rec.payload);
-      } else if (rec.kind === 'frame') {
-        frames.push(rec.payload);
-      }
+    let remaining = [];
+    for (const rec of records || []) {
+      if (!rec || typeof rec !== 'object' || rec.kind !== 'violation') continue;
+      remaining.push({ rec, violation: toViolationBody32(rec.body || rec.violation || rec, { now }) });
     }
-    const body = {
-      station_id: stationId, t: new Date(now()).toISOString(), mode: transportMode,
-      violations, segments, metrics, frames,
-    };
-    const result = await activeTransport.request({ method: 'POST', path: requestPath, body });
-    stats.violationsSent += violations.length;
-    stats.segmentsSent += segments.length;
-    stats.metricsSent += metrics.length;
-    stats.framesSent += frames.length;
-    stats.batchesSent += 1;
-    return result;
+    if (!remaining.length) return { sent: 0, deadLetters: 0 };
+    let sent = 0, dead = 0, attempts = 0;
+    while (remaining.length) {
+      const events = remaining.map(pair => ({ violation: pair.violation }));
+      let result;
+      try {
+        result = await activeTransport.request({ method: 'POST', path: requestPath, body: { events } });
+      } catch (error) {
+        if (isLeaseRequiredError32(error)) {
+          const code = errorCode32(error) || 'LEASE_REQUIRED';
+          handleLeaseLost({ reason_code: code });
+          return { deferred: true };
+        }
+        const status = errorStatus32(error);
+        if (status === 422 || isPermanentBatchError32(error)) {
+          // Tìm bản ghi lỗi theo chỉ dẫn của server ("Bản ghi i ..."); không có thì cả lô lỗi.
+          const index = violationErrorIndex32(error);
+          const bad = index !== null && index < remaining.length
+            ? remaining.filter((_, i) => i === index)
+            : remaining.slice();
+          for (const pair of bad) {
+            if (addDeadLetter32(pair.rec, pair.violation, error)) {
+              stats.deadLetters += 1;
+              dead += 1;
+            }
+          }
+          remaining = remaining.filter(pair => !bad.includes(pair));
+          attempts += 1;
+          if (!remaining.length || attempts > 25) break;
+          continue;
+        }
+        stats.batchErrors += 1;
+        throw error;   // 5xx/mạng/401/403/429: trả lô về hàng đợi, thử lại có backoff
+      }
+      const ack = ackInfo32(result);
+      if (ack.explicit) {
+        const unacked = remaining.filter(pair => !ack.ids.has(pair.violation.id));
+        if (unacked.length) {
+          stats.batchErrors += 1;
+          const error = new Error('Phản hồi 200 thiếu items/skipped cho một số vi phạm');
+          error.status = 0;
+          error.code = 'PARTIAL_ACK';
+          throw error;
+        }
+        stats.violationsSkipped += ack.skipped;
+      }
+      sent += remaining.length;
+      stats.violationsSent += remaining.length;
+      stats.batchesSent += 1;
+      remaining = [];
+    }
+    return { sent, deadLetters: dead };
   }
 
   const batchQueue = createBatchQueue32({
@@ -795,17 +948,99 @@ export function createStationClient32({
     send: sendBatch32,
     isPermanentError: isPermanentBatchError32,
     onPermanentError: (error, records) => {
-      stats.deadLetters += records.length;
+      let added = 0;
+      for (const rec of records) {
+        const violation = rec && rec.body ? toViolationBody32(rec.body, { now }) : null;
+        if (addDeadLetter32(rec, violation, error)) added += 1;
+      }
+      stats.deadLetters += added;
       log(`[station] lô lỗi vĩnh viễn (${error && error.message}); bỏ ${records.length} bản ghi`);
     },
   });
   batchQueue.pause();   // chỉ ghi khi giữ lease
 
+  // ---- Metrics/số liệu đoạn: ghi thẳng RTDB live/segments, gộp tối đa mỗi 5 giây, KHÔNG gọi Function ----
+  const segmentBuffer = new Map();
+  let segmentTimer = null;
+  let segmentNextAt = 0;
+  let segmentInFlight = null;
+
+  const rtdbWriterAvailable32 = () => {
+    if (!activeTransport) return false;
+    if (typeof activeTransport.writeRtdb === 'function') return true;
+    if (typeof activeTransport.databaseInstance === 'function') {
+      try { return !!activeTransport.databaseInstance(); } catch { return false; }
+    }
+    return false;
+  };
+  function scheduleSegments32(delayMs) {
+    if (stopped || role !== 'writer' || segmentTimer !== null || !segmentBuffer.size) return;
+    segmentTimer = setTimer(() => { segmentTimer = null; void flushSegments32(); }, Math.max(0, delayMs));
+  }
+  function flushSegments32(force = false) {
+    if (stopped || !segmentBuffer.size) return Promise.resolve(false);
+    if (role !== 'writer') return Promise.resolve(false);
+    if (segmentInFlight) return segmentInFlight;
+    const t = now();
+    if (!force && t < segmentNextAt) { scheduleSegments32(segmentNextAt - t); return Promise.resolve(false); }
+    if (!rtdbWriterAvailable32()) {
+      stats.metricsSkipped += segmentBuffer.size;
+      segmentBuffer.clear();
+      return Promise.resolve(false);
+    }
+    const patch = {};
+    for (const [key, value] of segmentBuffer) patch[key] = value;
+    const count = segmentBuffer.size;
+    segmentBuffer.clear();
+    segmentNextAt = t + METRICS_WRITE_MIN_MS;
+    segmentInFlight = (async () => {
+      let ok = false;
+      try {
+        ok = await writeRtdbPatch32(activeTransport, SEGMENTS_RTDB_PATH_32, patch, { update: true });
+      } catch { ok = false; }
+      if (ok) {
+        stats.metricsWrites += 1;
+        stats.metricsSent += count;
+        stats.segmentsSent += count;
+        return true;
+      }
+      for (const [key, value] of Object.entries(patch)) if (!segmentBuffer.has(key)) segmentBuffer.set(key, value);
+      stats.metricsErrors += 1;
+      if (role === 'writer' && !stopped) scheduleSegments32(METRICS_WRITE_MIN_MS);
+      return false;
+    })().finally(() => {
+      segmentInFlight = null;
+      if (segmentBuffer.size && role === 'writer' && !stopped && segmentTimer === null && now() >= segmentNextAt) {
+        void flushSegments32();
+      }
+    });
+    return segmentInFlight;
+  }
+  function enqueueSegment32(key, payload) {
+    if (stopped) return false;
+    const cleanKey = String(key || 'metrics').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'metrics';
+    const value = payload && typeof payload === 'object' && !Array.isArray(payload) ? { ...payload } : { value: payload };
+    value.updated_at = new Date(now()).toISOString();
+    if (!value.station_id) value.station_id = stationId;
+    segmentBuffer.set(cleanKey, value);
+    const t = now();
+    if (role === 'writer') {
+      if (!segmentInFlight && t >= segmentNextAt) void flushSegments32();
+      else scheduleSegments32(Math.max(0, segmentNextAt - t));
+    }
+    return true;
+  }
+
   function setRole(next, reason = null) {
     const changed = role !== next;
     role = next;
-    if (role === 'writer') batchQueue.resume();
-    else batchQueue.pause();
+    if (role === 'writer') {
+      batchQueue.resume();
+      scheduleSegments32(0);
+    } else {
+      batchQueue.pause();
+      if (segmentTimer !== null) { try { clearTimer(segmentTimer); } catch { /* bỏ qua */ } segmentTimer = null; }
+    }
     leaseLostReason = role === 'viewer' ? (reason ?? leaseLostReason ?? null) : null;
     if (changed || reason) {
       if (typeof onLeaseChange === 'function') safeCall32(onLeaseChange, { role, reason, lease: lease ? { ...lease } : null }, log);
@@ -997,6 +1232,7 @@ export function createStationClient32({
     lease = null;
     leaseLostReason = null;
     batchQueue.pause();
+    if (segmentTimer !== null) { try { clearTimer(segmentTimer); } catch { /* bỏ qua */ } segmentTimer = null; }
     emitStatus();
     if (startRequested || started) beginActive();
     return true;
@@ -1015,6 +1251,7 @@ export function createStationClient32({
     stopped = true;
     unbindPagehide();
     if (unsubscribeEvents) { try { unsubscribeEvents(); } catch { /* bỏ qua */ } unsubscribeEvents = null; }
+    if (segmentTimer !== null) { try { clearTimer(segmentTimer); } catch { /* bỏ qua */ } segmentTimer = null; }
     try { await releaseLease('stop'); } catch { /* bỏ qua */ }
     batchQueue.stop();
     if (typeof transportDispose === 'function') { try { transportDispose(); } catch { /* bỏ qua */ } }
@@ -1042,34 +1279,35 @@ export function createStationClient32({
     handleEvent,
     // --- API tương thích vòng trạm/HUD cũ ---
     sendViolation(record, evidence = []) {
-      const body = toViolationBody32(record);
+      const body = toViolationBody32(record, { now });
       const key = violationKey32(body);
       const res = enqueueRecord({ kind: 'violation', dedupe: 'drop', key, body, evidence: list(evidence).map(e => ({ kind: e.kind, dataUrl: e.dataUrl })) });
       if (res.queued) stats.violationsQueued += 1;
-      return { id: null, queued: !!res.queued, duplicate: !!res.duplicate, key };
+      return { id: body.id, queued: !!res.queued, duplicate: !!res.duplicate, key };
     },
+    // Metrics/số liệu đoạn ghi thẳng RTDB live/segments (gộp tối đa mỗi 5 giây), không gọi Function.
     sendMetrics(payload) {
-      enqueueRecord({ kind: 'metrics', dedupe: 'replace', key: 'metrics', payload });
-      return true;
+      return enqueueSegment32('metrics', payload);
     },
     sendHeat(payload) {
-      enqueueRecord({ kind: 'segments', dedupe: 'replace', key: 'heat', payload });
-      return true;
+      return enqueueSegment32('heat', payload);
     },
     sendSegments(payload, id = 'default') {
-      enqueueRecord({ kind: 'segments', dedupe: 'replace', key: `segment:${id}`, payload });
+      return enqueueSegment32(id, payload);
+    },
+    // Khung camera không có route Function (chỉ có POST /api/station/events cho vi phạm) và không lưu Cloud Storage.
+    sendFrame() {
       return true;
     },
-    sendFrame(cameraId, seq, jpegBase64, w, h) {
-      enqueueRecord({
-        kind: 'frame', dedupe: 'replace', key: `frame:${cameraId}`,
-        payload: { camera_id: cameraId, seq, t: new Date(now()).toISOString(), jpeg_base64: jpegBase64, w, h },
-      });
-      return true;
+    flush: async () => {
+      const queued = await batchQueue.flush();
+      const written = await flushSegments32(false);
+      return written || queued;
     },
-    flush: () => batchQueue.flush(),
+    flushSegments: () => flushSegments32(true),
     pendingCount: async () => batchQueue.size(),
     deadLetterCount: () => stats.deadLetters,
+    deadLetters: () => deadLetters.map(entry => ({ ...entry })),
     connectionState: () => (transportMode === 'online' ? 'online' : 'offline'),
     mode: () => transportMode,
     role: () => role,

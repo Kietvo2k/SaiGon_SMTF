@@ -1,0 +1,29 @@
+{
+  "task": "M2-STATION-LINK",
+  "role": "code",
+  "branch": "plan12/m2-station-link",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m2-station-link",
+  "baseSha": "db40fa9ce24a268848ea95c7229ad148a42ce6df",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-FUNCTIONS", "M2-STATION"],
+  "writablePaths": [
+    "tasks/M2-STATION-LINK/",
+    "outputs/hcmc-poc/transport-bridge-32.js",
+    "outputs/hcmc-poc/station-client-32.js",
+    "outputs/hcmc-poc/station-queue-32.js",
+    "outputs/hcmc-poc/smart-app-32.js",
+    "outputs/hcmc-poc/vendor/transport-v2-32.js",
+    "outputs/hcmc-poc/test/station-client-32.test.mjs",
+    "outputs/hcmc-poc/test/station-queue-32.test.mjs",
+    "outputs/hcmc-poc/test/station-queue-32-batch.test.mjs",
+    "outputs/hcmc-poc/test/station-budget-32.test.mjs",
+    "outputs/hcmc-poc/test/station-url-32.test.mjs",
+    "outputs/hcmc-poc/test/station-link-32.test.mjs",
+    "outputs/hcmc-poc/test/station-bundle-drift-32.test.mjs",
+    "scripts/build-transport-esm.mjs"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Trạm giữ lease gửi 25 vi phạm (2 lô 20 + 5) tới POST /api/station/events: seq liên tục, gửi lại cùng id bị skipped không trùng; 409 LEASE_REQUIRED chuyển sang 'Đang xem' và giữ hàng đợi; 422 vào dead-letter; metrics/số liệu đoạn ghi thẳng RTDB live/segments mỗi 5 giây không gọi Function.",
+  "firstCheck": "node --test outputs/hcmc-poc/test/station-link-32.test.mjs outputs/hcmc-poc/test/station-bundle-drift-32.test.mjs outputs/hcmc-poc/test/station-queue-32-batch.test.mjs outputs/hcmc-poc/test/station-client-32.test.mjs outputs/hcmc-poc/test/station-budget-32.test.mjs outputs/hcmc-poc/test/station-url-32.test.mjs"
+}

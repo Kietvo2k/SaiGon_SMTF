@@ -267,10 +267,10 @@ export function initSmartApp32({ scene, camera, renderer, traffic, status, root 
   return app;
 }
 
-// M2-STATION — nối trạm qua TrafficTransport v2: perception → gom lô ghi (vi phạm/số liệu đoạn/metrics/khung)
-// → transport.request; lease quyết định tab ghi hay chỉ đọc ("Đang xem"); lệnh commands → áp dụng → ack;
-// không có emulator/API thì dùng transport memory với nhãn "Ngoại tuyến".
-// Gọi SAU installCameraCapture32 (cần app.modules.capture). Không đổi chữ ký initSmartApp32.
+// M2-STATION — nối trạm qua TrafficTransport v2: perception → gom lô vi phạm gửi POST /api/station/events,
+// metrics/số liệu đoạn ghi thẳng RTDB live/segments (mỗi 5 s, không gọi Function); lease quyết định tab ghi
+// hay chỉ đọc ("Đang xem"); lệnh commands → áp dụng → ack; không có emulator/API thì dùng transport memory
+// với nhãn "Ngoại tuyến". Gọi SAU installCameraCapture32 (cần app.modules.capture). Không đổi chữ ký initSmartApp32.
 export function installStation32(app, {
   cameras = CAMERAS_32, nodeMap = NODE_MAP_32,
   search = (typeof location !== 'undefined' ? location.search : ''),
