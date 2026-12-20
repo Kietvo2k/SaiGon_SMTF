@@ -1,0 +1,21 @@
+{
+  "task": "M5-GATE",
+  "role": "hardtest",
+  "branch": "plan12/m5-gate",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m5-gate",
+  "baseSha": "fe7832a3e6da67f10c1e141e149df7c0811293a5",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M5-GATE"],
+  "writablePaths": [
+    "scripts/hardtest/",
+    "tasks/M5-GATE/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M5-GATE/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "Suite release đọc mã và dữ liệu thật; khi cố ý làm hỏng một nguồn (ví dụ thiếu mã yêu cầu trong bảng truy vết) thì suite phải đỏ, không xanh giả.",
+  "firstCheck": "npm run agent:start M5-GATE"
+}
