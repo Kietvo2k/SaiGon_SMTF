@@ -19,7 +19,7 @@ function withCors(request: Request, response: Response): Response {
   headers.append('vary', 'Origin');
   if (origin && originAllowed(origin)) {
     headers.set('access-control-allow-origin', origin);
-    headers.set('access-control-allow-methods', 'GET, POST, OPTIONS');
+    headers.set('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
     headers.set('access-control-allow-headers', 'Authorization, Content-Type, Idempotency-Key');
     headers.set('access-control-max-age', '600');
   }
