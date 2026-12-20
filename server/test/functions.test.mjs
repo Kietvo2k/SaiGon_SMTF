@@ -1,0 +1,591 @@
+// FUNCTIONS-TEST — kiểm mọi route Vercel Function trên Firebase Emulator (M1-FUNCTIONS).
+// Chạy dưới firebase emulators:exec qua server/test/emulator-runner.mjs hoặc `npm run test:functions`.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { initializeApp, deleteApp, getApps } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { getAuth } from 'firebase-admin/auth';
+import { getDatabase } from 'firebase-admin/database';
+import handler from '../../api/index.ts';
+import { startApiServer } from '../../scripts/dev/api-dev.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PROJECT_ID = process.env.GCLOUD_PROJECT || 'demo-smtf';
+const PASSWORD = 'SaiGon@2026';
+const PENALTIES = JSON.parse(readFileSync(join(ROOT, 'shared', 'catalog', 'penalties.json'), 'utf8'));
+const TREASURY = JSON.parse(readFileSync(join(ROOT, 'shared', 'catalog', 'treasury-account.json'), 'utf8'));
+
+let app;
+let db;
+let auth;
+let rtdb;
+const tokenCache = new Map();
+
+function sleep(ms) {
+  return new Promise(resolveSleep => setTimeout(resolveSleep, ms));
+}
+
+async function idToken(uid) {
+  if (tokenCache.has(uid)) return tokenCache.get(uid);
+  const host = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
+  const response = await fetch(`http://${host}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: `${uid}@smtf.demo`, password: PASSWORD, returnSecureToken: true }),
+  });
+  assert.equal(response.status, 200, `đăng nhập emulator cho ${uid}`);
+  const data = await response.json();
+  assert.ok(data.idToken, `thiếu idToken cho ${uid}`);
+  tokenCache.set(uid, data.idToken);
+  return data.idToken;
+}
+
+async function call(method, path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.token) headers.authorization = `Bearer ${options.token}`;
+  else if (options.as) headers.authorization = `Bearer ${await idToken(options.as)}`;
+  let body;
+  if (options.rawBody !== undefined) body = options.rawBody;
+  else if (options.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(options.body);
+  }
+  const init = { method, headers };
+  if (body !== undefined) init.body = body;
+  const response = await handler.fetch(new Request(`http://127.0.0.1${path}`, init));
+  const text = await response.text();
+  let parsed = null;
+  try { parsed = text ? JSON.parse(text) : null; } catch { /* giữ null */ }
+  return { status: response.status, body: parsed, headers: response.headers, text };
+}
+
+async function putViolation(id, overrides = {}) {
+  const now = new Date().toISOString();
+  const record = {
+    id,
+    violation_code: 'RED-LIGHT',
+    status: 'needs_review',
+    plate: '51K-888.88',
+    vehicle_class: 'car',
+    occurred_at: now,
+    node_id: 'HX-01',
+    camera_id: 'CAM-HX-001',
+    confidence: 0.9,
+    penalty: { vnd_min: 18000000, vnd_max: 20000000, license_deduction_points: 4, source: 'test', verified: true },
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  };
+  await db.collection('violations').doc(id).set(record);
+  return record;
+}
+
+async function latestSeq() {
+  const snap = await db.collection('events').orderBy('seq', 'desc').limit(1).get();
+  return snap.empty ? 0 : Number(snap.docs[0].get('seq'));
+}
+
+async function eventsFor(targetId) {
+  const snap = await db.collection('events').where('target_id', '==', targetId).get();
+  return snap.docs.map(doc => doc.data());
+}
+
+before(async () => {
+  assert.ok(PROJECT_ID.startsWith('demo-'), `FUNCTIONS-TEST chỉ chạy trên project demo-*: ${PROJECT_ID}`);
+  assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'thiếu FIRESTORE_EMULATOR_HOST (chạy dưới firebase emulators:exec)');
+  assert.ok(process.env.FIREBASE_AUTH_EMULATOR_HOST, 'thiếu FIREBASE_AUTH_EMULATOR_HOST');
+  assert.ok(process.env.FIREBASE_DATABASE_EMULATOR_HOST, 'thiếu FIREBASE_DATABASE_EMULATOR_HOST');
+  app = initializeApp({
+    projectId: PROJECT_ID,
+    databaseURL: `https://${PROJECT_ID}-default-rtdb.firebaseio.com`,
+  }, 'smtf-functions-test');
+  db = getFirestore(app);
+  auth = getAuth(app);
+  rtdb = getDatabase(app);
+  const seeded = spawnSync(process.execPath, [join(ROOT, 'firebase', 'seed.mjs')], {
+    cwd: ROOT, env: process.env, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(seeded.status, 0, `seed thất bại: ${seeded.stderr}`);
+});
+
+after(async () => {
+  // Xoá cả app tên 'smtf-functions' do handler tạo để đóng kết nối Firestore/RTDB và tiến trình thoát.
+  for (const instance of getApps()) await deleteApp(instance);
+});
+
+test('thiếu token trả 401, sai vai trò trả 403, tuyến lạ 404 và sai phương thức 405', async () => {
+  assert.equal((await call('GET', '/api/health')).status, 200);
+  assert.equal((await call('GET', '/api/v1/health')).status, 200);
+
+  for (const [method, path, body] of [
+    ['POST', '/api/payments', { violation_id: 'VIO-SEED-004' }],
+    ['POST', '/api/commands', { type: 'signal_mode' }],
+    ['POST', '/api/violations/VIO-SEED-001/transition', { to: 'confirmed' }],
+    ['POST', '/api/complaints/CMP-SEED-001/resolve', { action: 'confirm', note: 'x' }],
+    ['POST', '/api/officers/register', { identityNumber: 'CB-1' }],
+    ['GET', '/api/cron/cleanup', undefined],
+  ]) {
+    const response = await call(method, path, body === undefined ? {} : { body });
+    assert.equal(response.status, 401, `${method} ${path} thiếu token`);
+    assert.equal(response.body.error.code, 'UNAUTHORIZED');
+  }
+  const badToken = await call('POST', '/api/commands', { token: 'khong-phai-token', body: { type: 'x' } });
+  assert.equal(badToken.status, 401);
+
+  const citizenConfirm = await call('POST', '/api/violations/VIO-SEED-001/transition', {
+    as: 'citizen1', body: { to: 'confirmed' },
+  });
+  assert.equal(citizenConfirm.status, 403);
+  assert.equal(citizenConfirm.body.error.code, 'FORBIDDEN');
+  assert.equal((await db.collection('violations').doc('VIO-SEED-001').get()).get('status'), 'needs_review');
+
+  assert.equal((await call('POST', '/api/payments', { as: 'officer1', body: { violation_id: 'VIO-SEED-004' } })).status, 403);
+  assert.equal((await call('POST', '/api/commands', { as: 'officer1', body: { type: 'signal_mode' } })).status, 403);
+  assert.equal((await call('POST', '/api/officers/officer2/approve', { as: 'officer1', body: {} })).status, 403);
+  assert.equal((await call('POST', '/api/officers/officer1/approve', { as: 'citizen1', body: {} })).status, 403);
+  assert.equal((await call('GET', '/api/cron/cleanup', { as: 'citizen1' })).status, 403);
+  assert.equal((await call('GET', '/api/cron/cleanup', { as: 'officer1' })).status, 403);
+
+  const notFound = await call('GET', '/api/khong-co-tuyen', { as: 'admin1' });
+  assert.equal(notFound.status, 404);
+  assert.equal(notFound.body.error.code, 'NOT_FOUND');
+  const wrongMethod = await call('GET', '/api/payments', { as: 'admin1' });
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.body.error.code, 'METHOD_NOT_ALLOWED');
+});
+
+test('vòng đời vi phạm: mọi cạnh hợp lệ trừ/hoàn điểm đúng một lần và ghi events', async () => {
+  await putViolation('V-T1');
+  const baseSeq = await latestSeq();
+
+  const confirmed = await call('POST', '/api/violations/V-T1/transition', {
+    as: 'officer1', body: { to: 'confirmed', note: 'Đủ bằng chứng' },
+  });
+  assert.equal(confirmed.status, 200, confirmed.text);
+  assert.equal(confirmed.body.status, 'confirmed');
+  assert.equal(confirmed.body.points_deducted, 4);
+  assert.deepEqual(confirmed.body.effects, [{ type: 'deduct_points', points: 4 }]);
+  assert.equal(confirmed.body.seq, baseSeq + 1);
+  const afterConfirm = (await db.collection('violations').doc('V-T1').get()).data();
+  assert.equal(afterConfirm.status, 'confirmed');
+  assert.equal(afterConfirm.points_deducted, 4);
+  assert.equal(afterConfirm.review.by, 'officer1');
+  assert.equal(afterConfirm.review.note, 'Đủ bằng chứng');
+
+  const duplicate = await call('POST', '/api/violations/V-T1/transition', { as: 'officer1', body: { to: 'confirmed' } });
+  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.body.error.code, 'CONFLICT');
+
+  const notified = await call('POST', '/api/violations/V-T1/transition', { as: 'officer1', body: { to: 'notified' } });
+  assert.equal(notified.status, 200);
+  assert.deepEqual(notified.body.effects, [{ type: 'allow_payment' }]);
+  assert.equal(notified.body.points_deducted, 4);
+
+  const appealed = await call('POST', '/api/violations/V-T1/transition', {
+    as: 'citizen1', body: { to: 'appealed', note: 'Đề nghị xem lại' },
+  });
+  assert.equal(appealed.status, 200, appealed.text);
+  assert.equal(appealed.body.status, 'appealed');
+
+  const upheld = await call('POST', '/api/violations/V-T1/transition', { as: 'officer1', body: { to: 'upheld' } });
+  assert.equal(upheld.status, 200);
+  assert.equal(upheld.body.status, 'upheld');
+
+  const reNotified = await call('POST', '/api/violations/V-T1/transition', { as: 'officer1', body: { to: 'notified' } });
+  assert.equal(reNotified.status, 200);
+  assert.deepEqual(reNotified.body.effects, [{ type: 'allow_payment' }]);
+  assert.equal(reNotified.body.points_deducted, 4, 'không trừ điểm lần hai');
+
+  const paidViaTransition = await call('POST', '/api/violations/V-T1/transition', { as: 'citizen1', body: { to: 'paid' } });
+  assert.equal(paidViaTransition.status, 409);
+  assert.match(paidViaTransition.body.error.message, /\/api\/payments/);
+
+  const paid = await call('POST', '/api/payments', {
+    as: 'citizen1', body: { violation_id: 'V-T1', transaction_id: 'TX-T1', method: 'vietqr' },
+  });
+  assert.equal(paid.status, 200, paid.text);
+  assert.equal(paid.body.status, 'paid');
+  assert.equal(paid.body.payment.amount_vnd, PENALTIES.rules['RED-LIGHT'].car.vnd_min);
+  assert.equal(paid.body.payment.currency, TREASURY.currency);
+  assert.equal(paid.body.deduplicated, false);
+  const paidDoc = (await db.collection('violations').doc('V-T1').get()).data();
+  assert.equal(paidDoc.status, 'paid');
+  assert.equal(paidDoc.points_deducted, 4);
+  assert.equal((await db.collection('payments').doc('TX-T1').get()).exists, true);
+
+  const paymentEvents = await eventsFor('TX-T1');
+  assert.equal(paymentEvents.length, 1);
+  assert.equal(paymentEvents[0].type, 'payment.received');
+  const violationEvents = await eventsFor('V-T1');
+  assert.deepEqual(
+    violationEvents.map(event => event.type),
+    ['violation.confirmed', 'violation.notified', 'violation.appealed', 'violation.upheld', 'violation.notified'],
+  );
+
+  const dedup = await call('POST', '/api/payments', {
+    as: 'citizen1', body: { violation_id: 'V-T1', transaction_id: 'TX-T1', method: 'vietqr' },
+  });
+  assert.equal(dedup.status, 200);
+  assert.equal(dedup.body.deduplicated, true);
+  assert.equal((await eventsFor('TX-T1')).length, 1, 'gửi lại không ghi thêm sự kiện');
+
+  const againPaid = await call('POST', '/api/payments', {
+    as: 'citizen1', body: { violation_id: 'V-T1', transaction_id: 'TX-T1-NEW' },
+  });
+  assert.equal(againPaid.status, 409);
+});
+
+test('từ chối chuyển trạng thái sai cạnh hoặc sai vai trò, hoàn điểm khi dismissed/cancelled', async () => {
+  await putViolation('V-T2');
+  assert.equal((await call('POST', '/api/violations/V-T2/transition', { as: 'officer1', body: { to: 'paid' } })).status, 409);
+  assert.equal((await call('POST', '/api/violations/V-T2/transition', { as: 'officer1', body: { to: 'notified' } })).status, 409);
+  assert.equal((await call('POST', '/api/violations/V-T2/transition', { as: 'officer1', body: { to: 'khong_ton_tai' } })).status, 409);
+  const wrongRole = await call('POST', '/api/violations/V-T2/transition', { as: 'citizen1', body: { to: 'confirmed' } });
+  assert.equal(wrongRole.status, 403);
+  assert.equal(wrongRole.body.error.code, 'FORBIDDEN');
+  const untouched = (await db.collection('violations').doc('V-T2').get()).data();
+  assert.equal(untouched.status, 'needs_review');
+  assert.equal(await eventsFor('V-T2').then(list => list.length), 0);
+
+  await putViolation('V-T3');
+  const dismissed = await call('POST', '/api/violations/V-T3/transition', { as: 'officer1', body: { to: 'dismissed' } });
+  assert.equal(dismissed.status, 200);
+  assert.equal(dismissed.body.status, 'dismissed');
+  assert.equal(dismissed.body.points_deducted, 0);
+
+  await putViolation('V-T4', { status: 'confirmed', points_deducted: 4 });
+  const refundConfirmed = await call('POST', '/api/violations/V-T4/transition', { as: 'officer1', body: { to: 'dismissed' } });
+  assert.equal(refundConfirmed.status, 200);
+  assert.equal(refundConfirmed.body.points_deducted, 0);
+  assert.deepEqual(refundConfirmed.body.effects, [{ type: 'refund_points', points: 4 }]);
+  assert.equal((await db.collection('violations').doc('V-T4').get()).get('points_deducted'), 0);
+
+  await putViolation('V-T5', { status: 'appealed', points_deducted: 3 });
+  const cancelled = await call('POST', '/api/violations/V-T5/transition', { as: 'officer1', body: { to: 'cancelled' } });
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.body.status, 'cancelled');
+  assert.deepEqual(cancelled.body.effects, [{ type: 'refund_points', points: 3 }]);
+  assert.equal(cancelled.body.points_deducted, 0);
+
+  await putViolation('V-T6', { status: 'notified', plate: '59-X9 999.99' });
+  const notOwner = await call('POST', '/api/violations/V-T6/transition', { as: 'citizen1', body: { to: 'appealed' } });
+  assert.equal(notOwner.status, 403);
+  const owner = await call('POST', '/api/violations/V-T6/transition', { as: 'citizen2', body: { to: 'appealed' } });
+  assert.equal(owner.status, 200);
+  assert.equal(owner.body.status, 'appealed');
+});
+
+test('nộp phạt chỉ khi notified, kiểm chủ sở hữu biển và dedup theo định danh giao dịch', async () => {
+  await putViolation('V-P1', { status: 'needs_review' });
+  const tooEarly = await call('POST', '/api/payments', {
+    as: 'citizen1', body: { violation_id: 'V-P1', transaction_id: 'TX-P1' },
+  });
+  assert.equal(tooEarly.status, 409);
+  assert.equal(tooEarly.body.error.code, 'CONFLICT');
+  assert.equal((await db.collection('payments').doc('TX-P1').get()).exists, false);
+  assert.equal((await eventsFor('TX-P1')).length, 0);
+  assert.equal((await db.collection('violations').doc('V-P1').get()).get('status'), 'needs_review');
+
+  await putViolation('V-P2', { status: 'notified' });
+  await putViolation('V-P3', { status: 'notified' });
+  const missingField = await call('POST', '/api/payments', { as: 'citizen1', body: { transaction_id: 'TX-NO-VIO' } });
+  assert.equal(missingField.status, 422);
+  const wrongOwner = await call('POST', '/api/payments', {
+    as: 'citizen2', body: { violation_id: 'V-P2', transaction_id: 'TX-P2-OTHER' },
+  });
+  assert.equal(wrongOwner.status, 403);
+
+  const ok = await call('POST', '/api/payments', {
+    as: 'citizen1', body: { violation_id: 'V-P2', transaction_id: 'TX-P2' },
+  });
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(ok.body.payment.user_id, 'citizen1');
+  const dedup = await call('POST', '/api/payments', {
+    as: 'citizen1', body: { violation_id: 'V-P2', transaction_id: 'TX-P2' },
+  });
+  assert.equal(dedup.status, 200);
+  assert.equal(dedup.body.deduplicated, true);
+  const reuse = await call('POST', '/api/payments', {
+    as: 'citizen1', body: { violation_id: 'V-P3', transaction_id: 'TX-P2' },
+  });
+  assert.equal(reuse.status, 409);
+  assert.equal((await db.collection('violations').doc('V-P3').get()).get('status'), 'notified');
+});
+
+test('khiếu nại: confirm giữ vi phạm, dismiss hoàn điểm, trạng thái không hợp lệ bị chặn', async () => {
+  const confirm = await call('POST', '/api/complaints/CMP-SEED-001/resolve', {
+    as: 'officer1', body: { action: 'confirm', note: 'Bằng chứng rõ ràng' },
+  });
+  assert.equal(confirm.status, 200, confirm.text);
+  assert.equal(confirm.body.status, 'rejected');
+  assert.equal(confirm.body.violation.status, 'upheld');
+  const complaintDoc = (await db.collection('complaints').doc('CMP-SEED-001').get()).data();
+  assert.equal(complaintDoc.status, 'rejected');
+  assert.equal(complaintDoc.resolution, 'Bằng chứng rõ ràng');
+  assert.equal(complaintDoc.resolved_by, 'officer1');
+  assert.equal((await db.collection('violations').doc('VIO-SEED-006').get()).get('status'), 'upheld');
+
+  assert.equal((await call('POST', '/api/complaints/CMP-SEED-001/resolve', {
+    as: 'officer1', body: { action: 'dismiss', note: 'lần hai' },
+  })).status, 409);
+
+  await putViolation('V-C2', { status: 'appealed', points_deducted: 4 });
+  await db.collection('complaints').doc('C-C2').set({
+    id: 'C-C2', violation_id: 'V-C2', user_id: 'citizen1', kind: 'wrong_plate',
+    message: 'Xem lại biển số', status: 'open', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  });
+  const dismiss = await call('POST', '/api/complaints/C-C2/resolve', {
+    as: 'officer1', body: { action: 'dismiss', note: 'Biển số sai' },
+  });
+  assert.equal(dismiss.status, 200, dismiss.text);
+  assert.equal(dismiss.body.status, 'resolved');
+  assert.equal(dismiss.body.violation.status, 'cancelled');
+  assert.deepEqual(dismiss.body.effects, [{ type: 'refund_points', points: 4 }]);
+  const cancelledDoc = (await db.collection('violations').doc('V-C2').get()).data();
+  assert.equal(cancelledDoc.status, 'cancelled');
+  assert.equal(cancelledDoc.points_deducted, 0);
+
+  await putViolation('V-C3', { status: 'notified' });
+  await db.collection('complaints').doc('C-C3').set({
+    id: 'C-C3', violation_id: 'V-C3', user_id: 'citizen1', kind: 'other',
+    message: 'Chưa khiếu nại', status: 'open', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  });
+  assert.equal((await call('POST', '/api/complaints/C-C3/resolve', {
+    as: 'officer1', body: { action: 'dismiss', note: 'Không đúng bước' },
+  })).status, 409);
+  assert.equal((await db.collection('complaints').doc('C-C3').get()).get('status'), 'open');
+  assert.equal((await call('POST', '/api/complaints/C-C3/resolve', { as: 'officer1', body: { action: 'dismiss' } })).status, 422);
+  assert.equal((await call('POST', '/api/complaints/C-C3/resolve', { as: 'officer1', body: { action: 'khac', note: 'x' } })).status, 422);
+  assert.equal((await call('POST', '/api/complaints/C-C3/resolve', { as: 'citizen1', body: { action: 'confirm', note: 'x' } })).status, 403);
+
+  await putViolation('V-C4', { status: 'appealed', points_deducted: 2 });
+  await db.collection('complaints').doc('C-C4').set({
+    id: 'C-C4', violation_id: 'V-C4', user_id: 'citizen1', kind: 'other',
+    message: 'Chi huy duyệt', status: 'open', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  });
+  const commander = await call('POST', '/api/complaints/C-C4/resolve', {
+    as: 'commander1', body: { action: 'confirm', note: 'Chỉ huy giữ vi phạm' },
+  });
+  assert.equal(commander.status, 200, commander.text);
+  assert.equal(commander.body.violation.status, 'upheld');
+  assert.equal((await call('POST', '/api/complaints/C-KHONG-CO/resolve', {
+    as: 'admin1', body: { action: 'confirm', note: 'x' },
+  })).status, 404);
+});
+
+test('duyệt cán bộ: đăng ký chờ duyệt, chỉ admin đặt custom claim, form không nâng quyền', async () => {
+  const missingId = await call('POST', '/api/officers/register', { as: 'officer2', body: { fullName: 'Ngô Thị Hạnh' } });
+  assert.equal(missingId.status, 422);
+
+  const register = await call('POST', '/api/officers/register', {
+    as: 'officer2',
+    body: { identityNumber: 'CB-0099', fullName: 'Ngô Thị Hạnh', role: 'admin', stationId: 'STATION-3D-01' },
+  });
+  assert.equal(register.status, 200, register.text);
+  assert.equal(register.body.status, 'pending');
+  assert.equal(register.body.role, 'officer');
+  const pendingDoc = (await db.collection('officers').doc('officer2').get()).data();
+  assert.equal(pendingDoc.status, 'pending');
+  assert.equal(pendingDoc.role, 'officer');
+  assert.equal(pendingDoc.identityNumber, 'CB-0099');
+  assert.equal((await auth.getUser('officer2')).customClaims?.role, undefined);
+
+  const again = await call('POST', '/api/officers/register', {
+    as: 'officer2', body: { identityNumber: 'CB-0099', fullName: 'Ngô Thị Hạnh' },
+  });
+  assert.equal(again.status, 200);
+  assert.equal((await auth.getUser('officer2')).customClaims?.role, undefined);
+
+  assert.equal((await call('POST', '/api/officers/officer2/approve', { as: 'officer1', body: {} })).status, 403);
+  assert.equal((await call('POST', '/api/officers/officer2/approve', { as: 'commander1', body: {} })).status, 403);
+  assert.equal((await call('POST', '/api/officers/officer2/approve', { as: 'citizen1', body: {} })).status, 403);
+  assert.equal((await call('POST', '/api/officers/officer2/approve', { as: 'admin1', body: { role: 'admin' } })).status, 422);
+  assert.equal((await auth.getUser('officer2')).customClaims?.role, undefined, 'claim chưa đổi khi duyệt sai vai trò');
+
+  const approved = await call('POST', '/api/officers/officer2/approve', { as: 'admin1', body: {} });
+  assert.equal(approved.status, 200, approved.text);
+  assert.equal(approved.body.status, 'approved');
+  assert.equal(approved.body.role, 'officer');
+  assert.equal(approved.body.approved_by, 'admin1');
+  const approvedDoc = (await db.collection('officers').doc('officer2').get()).data();
+  assert.equal(approvedDoc.status, 'approved');
+  assert.equal(approvedDoc.role, 'officer');
+  assert.equal(approvedDoc.approved_by, 'admin1');
+  assert.equal((await auth.getUser('officer2')).customClaims?.role, 'officer');
+
+  assert.equal((await call('POST', '/api/officers/officer2/approve', { as: 'admin1', body: {} })).status, 409);
+  assert.equal((await call('POST', '/api/officers/register', { as: 'officer1', body: { identityNumber: 'CB-1' } })).status, 409);
+  assert.equal((await call('POST', '/api/officers/khong-co/approve', { as: 'admin1', body: {} })).status, 404);
+});
+
+test('seq tăng liên tục không trùng khi ghi đồng thời nhiều chuyển trạng thái', async () => {
+  const count = 6;
+  for (let i = 1; i <= count; i += 1) await putViolation(`V-CONC-${i}`);
+  const baseSeq = await latestSeq();
+  const responses = await Promise.all(Array.from({ length: count }, (_, index) =>
+    call('POST', `/api/violations/V-CONC-${index + 1}/transition`, {
+      as: 'officer1', body: { to: 'confirmed' },
+    })));
+  for (const response of responses) {
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.body.status, 'confirmed');
+  }
+  const seqs = responses.map(response => response.body.seq).sort((a, b) => a - b);
+  assert.deepEqual(seqs, Array.from({ length: count }, (_, index) => baseSeq + index + 1));
+
+  const snap = await db.collection('events').where('seq', '>', baseSeq).get();
+  const events = snap.docs.map(doc => doc.data()).sort((a, b) => a.seq - b.seq);
+  assert.equal(events.length, count);
+  assert.deepEqual(events.map(event => event.seq), Array.from({ length: count }, (_, index) => baseSeq + index + 1));
+  assert.deepEqual(new Set(events.map(event => event.target_id)).size, count);
+});
+
+test('lệnh RTDB: cần lease trạm, chỉ huy/admin, trùng command_id trả kết quả cũ, quá 10 giây thành expired', async () => {
+  await rtdb.ref('station/lease').remove();
+  const noStation = await call('POST', '/api/commands', { as: 'commander1', body: { type: 'signal_mode' } });
+  assert.equal(noStation.status, 409);
+  assert.equal(noStation.body.error.code, 'STATION_UNAVAILABLE');
+
+  await rtdb.ref('station/lease').set({ holder: 'station-3d', expires_at: Date.now() + 120_000 });
+  assert.equal((await call('POST', '/api/commands', { body: { type: 'signal_mode' } })).status, 401);
+  assert.equal((await call('POST', '/api/commands', { as: 'officer1', body: { type: 'signal_mode' } })).status, 403);
+  assert.equal((await call('POST', '/api/commands', { as: 'citizen1', body: { type: 'signal_mode' } })).status, 403);
+  assert.equal((await call('POST', '/api/commands', { as: 'commander1', body: { payload: {} } })).status, 422);
+  assert.equal((await call('POST', '/api/commands', { as: 'commander1', body: { type: 'x', payload: [] } })).status, 422);
+  assert.equal((await call('POST', '/api/commands', { as: 'commander1', rawBody: '{hong-json', headers: { 'content-type': 'application/json' } })).status, 422);
+
+  const created = await call('POST', '/api/commands', {
+    as: 'commander1', body: { command_id: 'cmd-test-expire', type: 'signal_mode', payload: { mode: 'smart' } },
+  });
+  assert.equal(created.status, 200, created.text);
+  assert.equal(created.body.command_id, 'cmd-test-expire');
+  assert.equal(created.body.status, 'pending');
+  assert.equal(created.body.reason_code, null);
+  assert.equal(created.body.applied_t_sim, null);
+  const stored = (await rtdb.ref('commands/cmd-test-expire').once('value')).val();
+  assert.equal(stored.status, 'pending');
+  assert.equal(stored.expires_at - Date.parse(stored.created_at), 10_000);
+
+  const duplicate = await call('POST', '/api/commands', {
+    as: 'commander1', body: { command_id: 'cmd-test-expire', type: 'override', payload: { khac: true } },
+  });
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.body.deduplicated, true);
+  assert.equal(duplicate.body.status, 'pending');
+  assert.equal(duplicate.body.type, 'signal_mode');
+  assert.equal((await eventsFor('cmd-test-expire')).length, 1);
+
+  const ackable = await call('POST', '/api/commands', {
+    as: 'admin1', body: { command_id: 'cmd-test-ack', type: 'override', payload: { junction: 'HX-01' } },
+  });
+  assert.equal(ackable.status, 200);
+  await rtdb.ref('commands/cmd-test-ack').update({ status: 'applied', applied_t_sim: 60.2 });
+  const acknowledged = await call('GET', '/api/commands/cmd-test-ack', { as: 'officer1' });
+  assert.equal(acknowledged.status, 200);
+  assert.equal(acknowledged.body.status, 'applied');
+  assert.equal(acknowledged.body.applied_t_sim, 60.2);
+  assert.equal((await call('GET', '/api/commands/cmd-test-ack', { as: 'citizen1' })).status, 403);
+  assert.equal((await call('GET', '/api/commands/cmd-khong-co', { as: 'officer1' })).status, 404);
+
+  const waitMs = Math.max(0, created.body.expires_at - Date.now() + 150);
+  await sleep(waitMs);
+  const expired = await call('GET', '/api/commands/cmd-test-expire', { as: 'officer1' });
+  assert.equal(expired.status, 200);
+  assert.equal(expired.body.status, 'expired');
+  assert.equal(expired.body.reason_code, 'COMMAND_EXPIRED');
+  const expiredStored = (await rtdb.ref('commands/cmd-test-expire').once('value')).val();
+  assert.equal(expiredStored.status, 'expired');
+  assert.equal(expiredStored.reason_code, 'COMMAND_EXPIRED');
+  assert.equal((await eventsFor('cmd-test-expire')).length, 2);
+});
+
+test('cron cleanup chỉ xoá sessions/* cũ hơn 24 giờ và đánh expired lệnh pending quá hạn', async () => {
+  const previousSecret = process.env.SMTF_CRON_SECRET;
+  process.env.SMTF_CRON_SECRET = 'test-cron-secret';
+  try {
+    const now = Date.now();
+    const hour = 60 * 60 * 1000;
+    await db.collection('sessions').doc('old-iso').set({ status: 'running', updated_at: new Date(now - 25 * hour).toISOString() });
+    await db.collection('sessions').doc('old-ts').set({ status: 'idle', created_at: now - 26 * hour });
+    await db.collection('sessions').doc('old-sub').set({ status: 'running', updated_at: new Date(now - 30 * hour).toISOString() });
+    await db.collection('sessions').doc('old-sub').collection('runs').doc('r1').set({ n: 1 });
+    await db.collection('sessions').doc('fresh').set({ status: 'running', updated_at: new Date(now - 1 * hour).toISOString() });
+    await db.collection('sessions').doc('no-time').set({ status: 'running', note: 'không có mốc thời gian' });
+    await rtdb.ref('commands/cmd-clean-expired').set({
+      command_id: 'cmd-clean-expired', type: 'signal_mode', status: 'pending', reason_code: null,
+      applied_t_sim: null, created_at: new Date(now - 60_000).toISOString(), expires_at: now - 5_000,
+    });
+    await rtdb.ref('commands/cmd-clean-fresh').set({
+      command_id: 'cmd-clean-fresh', type: 'signal_mode', status: 'pending', reason_code: null,
+      applied_t_sim: null, created_at: new Date(now).toISOString(), expires_at: now + 60_000,
+    });
+
+    assert.equal((await call('GET', '/api/cron/cleanup')).status, 401);
+    assert.equal((await call('GET', '/api/cron/cleanup', { as: 'citizen1' })).status, 403);
+    assert.equal((await call('GET', '/api/cron/cleanup', { as: 'officer1' })).status, 403);
+    assert.equal((await call('GET', '/api/cron/cleanup', { token: 'sai-secret' })).status, 401);
+
+    const cleaned = await call('GET', '/api/cron/cleanup', { as: 'admin1' });
+    assert.equal(cleaned.status, 200, cleaned.text);
+    assert.equal(cleaned.body.ok, true);
+    assert.ok(cleaned.body.sessions_deleted >= 3);
+    assert.ok(cleaned.body.commands_expired >= 1);
+    assert.equal((await db.collection('sessions').doc('old-iso').get()).exists, false);
+    assert.equal((await db.collection('sessions').doc('old-ts').get()).exists, false);
+    assert.equal((await db.collection('sessions').doc('old-sub').get()).exists, false);
+    assert.equal((await db.collection('sessions').doc('old-sub').collection('runs').doc('r1').get()).exists, false);
+    assert.equal((await db.collection('sessions').doc('fresh').get()).exists, true);
+    assert.equal((await db.collection('sessions').doc('no-time').get()).exists, true);
+    const expiredCommand = (await rtdb.ref('commands/cmd-clean-expired').once('value')).val();
+    assert.equal(expiredCommand.status, 'expired');
+    assert.equal(expiredCommand.reason_code, 'COMMAND_EXPIRED');
+    assert.equal((await rtdb.ref('commands/cmd-clean-fresh').once('value')).val().status, 'pending');
+
+    await db.collection('sessions').doc('old-secret').set({ status: 'x', updated_at: new Date(now - 25 * hour).toISOString() });
+    const withSecret = await call('GET', '/api/cron/cleanup', { token: 'test-cron-secret' });
+    assert.equal(withSecret.status, 200, withSecret.text);
+    assert.equal((await db.collection('sessions').doc('old-secret').get()).exists, false);
+  } finally {
+    if (previousSecret === undefined) delete process.env.SMTF_CRON_SECRET;
+    else process.env.SMTF_CRON_SECRET = previousSecret;
+  }
+});
+
+test('api-dev dựng server node:http chuyển request sang cùng handler với CORS', async () => {
+  let server = null;
+  let port = 0;
+  for (let candidate = 8880; candidate <= 8889 && !server; candidate += 1) {
+    try {
+      server = await startApiServer({ port: candidate, host: '127.0.0.1' });
+      port = candidate;
+    } catch (error) {
+      if (error?.code !== 'EADDRINUSE') throw error;
+    }
+  }
+  assert.ok(server, 'không còn cổng trống trong 8880–8889');
+  try {
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { origin: 'http://localhost:5173' } });
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true, service: 'smtf-functions' });
+    assert.equal(health.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+
+    const unauthorized = await fetch(`http://127.0.0.1:${port}/api/payments`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ violation_id: 'VIO-SEED-004' }),
+    });
+    assert.equal(unauthorized.status, 401);
+    assert.equal((await unauthorized.json()).error.code, 'UNAUTHORIZED');
+
+    const preflight = await fetch(`http://127.0.0.1:${port}/api/payments`, {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:5173', 'access-control-request-method': 'POST' },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+  } finally {
+    await new Promise(resolveClose => server.close(resolveClose));
+  }
+});

@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 globalThis.window = globalThis;
 require(path.resolve('outputs/hcmc-poc/data/road-graph-31.js'));
 const G = globalThis.ROAD_GRAPH_31;
-const nodeMap = JSON.parse(fs.readFileSync(path.resolve('outputs/smart-traffic/backend/app/seed/node_map.json'), 'utf8'));
+const nodeMap = JSON.parse(fs.readFileSync(path.resolve('shared/fixtures/legacy-seed/node_map.json'), 'utf8'));
 const plan = buildSignalPlan32({ graph: G, nodeMap });
 
 test('chỉ đánh dấu nhánh nội bộ khi hai đầu thuộc cùng cụm, không xóa nhánh giao lộ khác',()=>{

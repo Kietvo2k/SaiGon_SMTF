@@ -1,9 +1,0 @@
-fastapi
-uvicorn
-websockets
-bcrypt
-pyjwt
-pydantic
-httpx
-pytest
-python-multipart

@@ -112,9 +112,9 @@ test('test chéo: generateAll và plateFor khớp toàn bộ plates.json do seed
   const temp = mkdtempSync(join(tmpdir(), 'smtf-plates-'));
   try {
     const out = join(temp, 'plates.json');
-    execFileSync(python, [join(ROOT, 'outputs/smart-traffic/backend/app/seed/seed_plates.py'), '--out', out], { stdio: 'pipe' });
+    execFileSync(python, [join(ROOT, 'shared/fixtures/legacy-seed/seed_plates.py'), '--out', out], { stdio: 'pipe' });
     const pyRows = JSON.parse(readFileSync(out, 'utf8'));
-    const owners = JSON.parse(readFileSync(join(ROOT, 'outputs/smart-traffic/backend/app/seed/owners.json'), 'utf8'));
+    const owners = JSON.parse(readFileSync(join(ROOT, 'shared/fixtures/legacy-seed/owners.json'), 'utf8'));
     assert.equal(owners.length, 200);
     assert.equal(pyRows.length, 21600);
     assert.equal(pyRows.filter(r => r.is_scenario).length, 6);
@@ -143,7 +143,7 @@ test('test chéo: generateAll và plateFor khớp toàn bộ plates.json do seed
 test('bản sinh cho 3D (plate-gen.js) và wrapper plateFor32 cho cùng kết quả với shared/rules/plates.ts', async () => {
   const displayed = await import('../../outputs/hcmc-poc/violation-perception-32.js');
   const { plateFor: generatedPlateFor } = await import('../../outputs/hcmc-poc/plate-gen.js');
-  const owners = JSON.parse(readFileSync(join(ROOT, 'outputs/smart-traffic/backend/app/seed/owners.json'), 'utf8'));
+  const owners = JSON.parse(readFileSync(join(ROOT, 'shared/fixtures/legacy-seed/owners.json'), 'utf8'));
   displayed.loadOwners32(owners);
   for (const [slot, gen, cls, salt] of [[1, 0, 'car', 0], [42, 1, 'car', 0], [42, 1, 'motorbike', 0], [3599, 2, 'car', 3], [100, 0, 'motorbike', 1]]) {
     const expected = plateFor(slot, gen, cls, { owners, salt });

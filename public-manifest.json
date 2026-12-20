@@ -72,8 +72,8 @@
       "id": "3d-smart-seed",
       "role": "Seed tĩnh camera và node_map mà app smart đọc (đường dẫn cố định trong mã ngoài phạm vi lát M2-ASSETS)",
       "paths": [
-        "outputs/smart-traffic/backend/app/seed/cameras.json",
-        "outputs/smart-traffic/backend/app/seed/node_map.json"
+        "shared/fixtures/legacy-seed/cameras.json",
+        "shared/fixtures/legacy-seed/node_map.json"
       ]
     },
     {

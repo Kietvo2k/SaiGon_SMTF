@@ -13,7 +13,7 @@ globalThis.window = globalThis;
 require(path.resolve('outputs/hcmc-poc/data/road-graph-31.js'));
 require(path.resolve('outputs/hcmc-poc/data/scene.js'));
 const G = globalThis.ROAD_GRAPH_31, D = globalThis.CITY_DATA;
-const nodeMap = JSON.parse(fs.readFileSync(path.resolve('outputs/smart-traffic/backend/app/seed/node_map.json'), 'utf8'));
+const nodeMap = JSON.parse(fs.readFileSync(path.resolve('shared/fixtures/legacy-seed/node_map.json'), 'utf8'));
 const WIDTHS = { motorway: 16, trunk: 15, primary: 14, secondary: 11, tertiary: 8, residential: 5, living_street: 4, service: 3.5, unclassified: 5, footway: 2.5, pedestrian: 12, cycleway: 2, path: 1.5 };
 const widthOf = i => D.roads[i].lanes ? Math.max(WIDTHS[D.roads[i].type] || 4, D.roads[i].lanes * 3.1) : WIDTHS[D.roads[i].type] || 4;
 const drawn = i => !D.roads[i].tunnel && G.roads[i].skipRender !== 'hide';

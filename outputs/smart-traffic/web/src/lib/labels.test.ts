@@ -10,33 +10,29 @@ import {
   violationStatusLabel,
 } from './labels';
 
-// Bảng nhãn chuẩn nằm ở backend (schemas.py). Test đọc thẳng file để nhãn web không lệch chữ với backend.
-function backendViolationLabels(): Record<string, string> {
-  const src = readFileSync(new URL('../../../backend/app/schemas.py', import.meta.url), 'utf8');
-  const block = src.match(/VIOLATION_LABELS\s*=\s*\{([\s\S]*?)\n\}/);
-  if (!block) throw new Error('Không đọc được VIOLATION_LABELS trong schemas.py');
+// Bảng nhãn chuẩn nằm ở shared/catalog (nguồn một lần); test đọc thẳng catalog để nhãn web không lệch chữ.
+function catalogViolationLabels(): Record<string, string> {
+  const catalog = JSON.parse(readFileSync(new URL('../../../../../shared/catalog/violations.json', import.meta.url), 'utf8'));
+  if (!Array.isArray(catalog?.codes)) throw new Error('Không đọc được codes trong shared/catalog/violations.json');
   const map: Record<string, string> = {};
-  for (const line of block[1].split('\n')) {
-    const m = line.match(/^\s*'([^']+)':\s*'([^']*)',?\s*$/);
-    if (m) map[m[1]] = m[2];
-  }
+  for (const item of catalog.codes) map[item.code] = item.label;
   return map;
 }
 
-describe('violationLabel theo bảng nhãn backend', () => {
-  const backend = backendViolationLabels();
-  const codes = Object.keys(backend);
+describe('violationLabel theo bảng nhãn catalog', () => {
+  const catalog = catalogViolationLabels();
+  const codes = Object.keys(catalog);
 
-  it('đọc được đủ 12 mã của đặc tả từ backend', () => {
+  it('đọc được đủ 12 mã của đặc tả từ catalog', () => {
     expect(codes.length).toBe(12);
     expect(codes).toContain('STOP-LINE');
     expect(codes).toContain('NO-PRIORITY');
   });
 
-  it('mọi mã backend đều có nhãn tiếng Việt, không hiện mã thô', () => {
+  it('mọi mã catalog đều có nhãn tiếng Việt, không hiện mã thô', () => {
     for (const code of codes) {
       const label = violationLabel(code);
-      expect(label, code).toBe(backend[code]);
+      expect(label, code).toBe(catalog[code]);
       expect(label, code).not.toBe(code);
       expect(label.length, code).toBeGreaterThan(0);
     }

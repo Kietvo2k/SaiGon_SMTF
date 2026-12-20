@@ -20,7 +20,7 @@ const ROOT = path.resolve(__dirname, '..');
 const VAR_DIR = process.env.SMART_VAR_DIR || path.join(ROOT, 'outputs/smart-traffic/var');
 const DB_PATH = path.join(VAR_DIR, 'smart-traffic.db');
 const FRAMES_DIR = path.join(VAR_DIR, 'frames');
-const ACCOUNTS = path.join(ROOT, 'outputs/smart-traffic/backend/app/seed/accounts.json');
+const ACCOUNTS = path.join(ROOT, 'shared/fixtures/legacy-seed/accounts.json');
 
 // Bảng cần đếm số dòng (PERF-4 sẽ dọn dựa trên tốc độ tăng này).
 const TABLES = ['station_metrics', 'signal_state_log', 'kpi_samples', 'violations'];
