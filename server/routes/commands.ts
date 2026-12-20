@@ -6,11 +6,7 @@ import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, readJson, requireString } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
 import { appendEvent } from '../lib/events.ts';
-import {
-  applyLiveSummaryDelta,
-  ensureLiveSummary,
-  publishLiveEvents,
-} from '../lib/live.ts';
+import { ensureLiveSummary, syncLiveAfterCommit } from '../lib/live.ts';
 
 export const COMMAND_TTL_MS = 10_000;
 export const COMMAND_TYPES = ['signal.phase', 'signal.plan', 'vms.message', 'lane.restrict'] as const;
@@ -96,12 +92,14 @@ export async function createCommand(request: Request): Promise<Response> {
       target_type: 'command',
       target_id: commandId,
       payload: { command_id: commandId, type },
-      live: { id: commandId, code: null, node: null },
+      live: { code: null, node: null },
     }, now);
-    await publishLiveEvents(rtdb, [{
-      id: commandId, seq, type: 'command.created', code: null, node: null, at: now,
-    }]);
-    await applyLiveSummaryDelta(rtdb, null, seq, now);
+    await syncLiveAfterCommit(rtdb, {
+      items: [{ seq, type: 'command.created', code: null, node: null, at: now }],
+      delta: null,
+      lastSeq: seq,
+      now,
+    });
   }
 
   return json(200, { ok: true, deduplicated, ...commandView(command) });
@@ -140,12 +138,14 @@ export async function getCommand(request: Request, commandId: string): Promise<R
           target_type: 'command',
           target_id: commandId,
           payload: { command_id: commandId, status: 'expired', reason_code: 'COMMAND_EXPIRED' },
-          live: { id: commandId, code: null, node: null },
+          live: { code: null, node: null },
         }, now);
-        await publishLiveEvents(rtdb, [{
-          id: commandId, seq, type: 'command.updated', code: null, node: null, at: now,
-        }]);
-        await applyLiveSummaryDelta(rtdb, null, seq, now);
+        await syncLiveAfterCommit(rtdb, {
+          items: [{ seq, type: 'command.updated', code: null, node: null, at: now }],
+          delta: null,
+          lastSeq: seq,
+          now,
+        });
       } catch (error) {
         console.error('Không ghi được sự kiện hết hạn lệnh:', error);
       }

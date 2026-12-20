@@ -8,11 +8,7 @@ import { HttpError, json, optionalString, readJson, requireString, stripUndefine
 import { getFirebase } from '../lib/firebase.ts';
 import { addFirestoreReads, addFirestoreWrites } from '../lib/metrics.ts';
 import { prepareEventCounter, readNextEventSeq, writeEventInTransaction } from '../lib/events.ts';
-import {
-  applyLiveSummaryDelta,
-  ensureLiveSummary,
-  publishLiveEvents,
-} from '../lib/live.ts';
+import { ensureLiveSummary, syncLiveAfterCommit } from '../lib/live.ts';
 
 const GRANTABLE_ROLES = ['officer', 'commander'] as const;
 const STAFF_ROLES = ['officer', 'commander', 'admin'];
@@ -108,15 +104,18 @@ export async function registerOfficer(request: Request): Promise<Response> {
       target_type: 'officer',
       target_id: actor.uid,
       payload: { identity_number: identityNumber },
-      live: { id: actor.uid, code: null, node: null },
+      // Sự kiện công khai không mang uid cán bộ (M1-LIVE-FIX).
+      live: { code: null, node: null },
     }, now);
     return { ok: true, uid: actor.uid, status: 'pending', role: 'officer', updated_at: now, seq };
   });
 
-  await publishLiveEvents(rtdb, [{
-    id: actor.uid, seq: result.seq, type: 'officer.registered', code: null, node: null, at: now,
-  }]);
-  await applyLiveSummaryDelta(rtdb, null, result.seq, now);
+  await syncLiveAfterCommit(rtdb, {
+    items: [{ seq: result.seq, type: 'officer.registered', code: null, node: null, at: now }],
+    delta: null,
+    lastSeq: result.seq,
+    now,
+  });
   return json(200, result);
 }
 
@@ -173,15 +172,18 @@ export async function approveOfficer(request: Request, uid: string): Promise<Res
       target_type: 'officer',
       target_id: uid,
       payload: { role },
-      live: { id: uid, code: null, node: null },
+      // Sự kiện công khai không mang uid cán bộ (M1-LIVE-FIX).
+      live: { code: null, node: null },
     }, now);
     return { ok: true, uid, role, status: 'approved', approved_by: actor.uid, approved_at: now, seq };
   });
 
-  await publishLiveEvents(rtdb, [{
-    id: uid, seq: result.seq, type: 'officer.approved', code: null, node: null, at: now,
-  }]);
-  await applyLiveSummaryDelta(rtdb, null, result.seq, now);
+  await syncLiveAfterCommit(rtdb, {
+    items: [{ seq: result.seq, type: 'officer.approved', code: null, node: null, at: now }],
+    delta: null,
+    lastSeq: result.seq,
+    now,
+  });
 
   // Chỉ đặt custom claim sau khi hồ sơ đã commit; lỗi Auth thì thử lại (tối đa 3 lần).
   try {

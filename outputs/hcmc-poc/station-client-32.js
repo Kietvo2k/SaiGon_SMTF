@@ -31,7 +31,8 @@ export const COMMAND_TIMEOUT_MS_32 = 10000;
 export const STATION_TOKEN_KEY_32 = 'smart_station_token_32';
 export const METRICS_WRITE_MIN_MS = METRICS_S * 1000;
 export const SEGMENTS_RTDB_PATH_32 = 'live/segments';
-export const VIOLATION_ID_PATTERN_32 = /^[A-Za-z0-9_-]{1,120}$/;
+// Server chỉ nhận id vi phạm khớp mẫu này (M1-LIVE-FIX); id sinh cục bộ luôn bắt đầu bằng VIO-.
+export const VIOLATION_ID_PATTERN_32 = /^VIO-[A-Za-z0-9_-]{6,80}$/;
 const LOOPBACK_HOSTS_32 = ['127.0.0.1', 'localhost', '[::1]'];
 // Trường của ViolationIn được gửi trong events[].violation (mục 4.4 + hợp đồng POST /api/station/events).
 // Không gửi trường tiền (fine_vnd, points, penalty, ...) hay trường giao diện (status, review, ...).
@@ -110,20 +111,46 @@ function hashId32(text) {
   return `${h1.toString(36)}${h2.toString(36)}`.slice(0, 24);
 }
 
-// Id vi phạm gửi trong events[].violation: giữ id hợp lệ của bản ghi, nếu thiếu thì sinh tất định từ khoá.
-// Gửi lại cùng vi phạm cho cùng id để server dedup (skipped) thay vì tạo trùng.
-export function violationIdOf32(rec) {
+// Bộ đếm phiên trạm: mỗi client trạm một giá trị riêng; tham gia khoá băm id vi phạm.
+let stationSessionCounter32 = 0;
+export function nextStationSession32() {
+  stationSessionCounter32 += 1;
+  return stationSessionCounter32;
+}
+
+// Thời điểm sim (bước hoặc ms) tham gia khoá băm để hai vi phạm cùng xe/nút khác thời điểm khác id.
+function simTimeOf32(rec) {
+  if (!rec || typeof rec !== 'object') return '';
+  const sim = rec.sim && typeof rec.sim === 'object' ? rec.sim : null;
+  const candidates = [
+    sim && sim.t_sim, sim && sim.t_ms, sim && sim.ms, sim && sim.step,
+    rec.t_sim, rec.sim_t, rec.sim_ms, rec.step,
+  ];
+  for (const value of candidates) {
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+// Id vi phạm gửi trong events[].violation: giữ id hợp lệ (VIO-...) của bản ghi, nếu thiếu thì sinh tất định
+// từ (khoá nhận diện, thời điểm sim, bộ đếm phiên trạm). Gửi lại cùng vi phạm cho cùng id để server dedup
+// (skipped) thay vì tạo trùng; khác thời điểm sim thì khác id (M1-LIVE-FIX).
+export function violationIdOf32(rec, { sessionId = null, simTime = null } = {}) {
   const provided = rec && rec.id;
   if (typeof provided === 'string' && VIOLATION_ID_PATTERN_32.test(provided)) return provided;
-  return `ST-${hashId32(violationKey32(rec || {}))}`;
+  const session = sessionId !== null && sessionId !== undefined ? sessionId : stationSessionCounter32;
+  const timePart = simTime !== null && simTime !== undefined ? String(simTime) : simTimeOf32(rec || {});
+  const hashKey = [violationKey32(rec || {}), timePart, session].join('|');
+  return `VIO-${hashId32(hashKey)}`;
 }
 
 // Thân vi phạm gửi lên backend: chỉ các trường được phép; luôn có id và occurred_at; không gửi trường tiền.
-export function toViolationBody32(rec, { now = Date.now } = {}) {
+export function toViolationBody32(rec, { now = Date.now, sessionId = null } = {}) {
   const body = {};
   if (!rec || typeof rec !== 'object') {
     const iso = new Date(typeof now === 'function' ? now() : now).toISOString();
-    return { id: violationIdOf32({}), occurred_at: iso };
+    return { id: violationIdOf32({}, { sessionId }), occurred_at: iso };
   }
   for (const k of VIOLATION_FIELDS_32) if (rec[k] !== undefined && rec[k] !== null) body[k] = rec[k];
   if (typeof rec.id === 'string' && VIOLATION_ID_PATTERN_32.test(rec.id)) body.id = rec.id;
@@ -135,16 +162,18 @@ export function toViolationBody32(rec, { now = Date.now } = {}) {
     const nowMs = typeof now === 'function' ? now() : Date.now();
     body.occurred_at = new Date(Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now()).toISOString();
   }
-  body.id = violationIdOf32(body);
+  // Thời điểm sim lấy từ bản ghi gốc (kể cả trường ngoài body như t_sim/step) để khoá băm ổn định.
+  const simTime = simTimeOf32(rec) || simTimeOf32(body);
+  body.id = violationIdOf32(body, { sessionId, simTime });
   return body;
 }
 
 // Lời gọi 1 lô sự kiện tới POST /api/station/events (≤ 20 bản ghi/lô).
-export function buildStationEventsBody32(records, { now = Date.now } = {}) {
+export function buildStationEventsBody32(records, { now = Date.now, sessionId = null } = {}) {
   const events = [];
   for (const rec of records || []) {
     if (!rec || typeof rec !== 'object') continue;
-    const violation = toViolationBody32(rec.body || rec.violation || rec, { now });
+    const violation = toViolationBody32(rec.body || rec.violation || rec, { now, sessionId });
     events.push({ violation });
   }
   return { events };
@@ -748,15 +777,23 @@ export function isLeaseRequiredError32(error) {
   return false;
 }
 
-function violationErrorIndex32(error) {
+// Server trả detail.index của đúng bản ghi hỏng (422); client chỉ dead-letter bản ghi đó rồi gửi lại phần còn lại.
+export function violationErrorIndex32(error) {
   if (!error) return null;
-  const detail = error.detail && typeof error.detail === 'object' ? error.detail : {};
-  const text = [error.message, detail.message, detail.index !== undefined ? `Bản ghi ${detail.index}` : '',
-    typeof error.detail === 'string' ? error.detail : ''].filter(Boolean).join(' ');
-  const match = /Bản ghi\s+(\d+)/i.exec(text) || /events\[(\d+)\]/i.exec(text);
-  if (!match) return null;
-  const index = Number(match[1]);
-  return Number.isInteger(index) && index >= 0 ? index : null;
+  const candidates = [];
+  const detail = error.detail && typeof error.detail === 'object' ? error.detail : null;
+  if (detail) candidates.push(detail.index);
+  const body = error.body && typeof error.body === 'object' ? error.body : null;
+  const inner = body && body.error && typeof body.error === 'object' ? body.error : null;
+  const innerDetail = inner && inner.detail && typeof inner.detail === 'object' ? inner.detail : null;
+  if (innerDetail) candidates.push(innerDetail.index);
+  candidates.push(error.index);
+  for (const raw of candidates) {
+    if (raw === undefined || raw === null || raw === '') continue;
+    const index = Number(raw);
+    if (Number.isInteger(index) && index >= 0) return index;
+  }
+  return null;
 }
 
 // Đọc 200 { items, skipped }: trả về tập id đã được đánh dấu đã gửi. Không có trường nào thì coi cả lô đã gửi.
@@ -805,6 +842,7 @@ export function createStationClient32({
   let transportMode = mode;
   let transportLabel = label;
   let transportDispose = null;
+  const sessionId = nextStationSession32();
   let role = 'viewer';
   let lease = null;
   let leaseLostReason = null;
@@ -885,7 +923,7 @@ export function createStationClient32({
     let remaining = [];
     for (const rec of records || []) {
       if (!rec || typeof rec !== 'object' || rec.kind !== 'violation') continue;
-      remaining.push({ rec, violation: toViolationBody32(rec.body || rec.violation || rec, { now }) });
+      remaining.push({ rec, violation: toViolationBody32(rec.body || rec.violation || rec, { now, sessionId }) });
     }
     if (!remaining.length) return { sent: 0, deadLetters: 0 };
     let sent = 0, dead = 0, attempts = 0;
@@ -950,7 +988,7 @@ export function createStationClient32({
     onPermanentError: (error, records) => {
       let added = 0;
       for (const rec of records) {
-        const violation = rec && rec.body ? toViolationBody32(rec.body, { now }) : null;
+        const violation = rec && rec.body ? toViolationBody32(rec.body, { now, sessionId }) : null;
         if (addDeadLetter32(rec, violation, error)) added += 1;
       }
       stats.deadLetters += added;
@@ -1279,8 +1317,10 @@ export function createStationClient32({
     handleEvent,
     // --- API tương thích vòng trạm/HUD cũ ---
     sendViolation(record, evidence = []) {
-      const body = toViolationBody32(record, { now });
-      const key = violationKey32(body);
+      const body = toViolationBody32(record, { now, sessionId });
+      // Khoá trùng lặp theo id vi phạm (đã gồm thời điểm sim + phiên trạm): cùng bản ghi gửi lại bị bỏ,
+      // cùng xe/nút nhưng khác thời điểm là hai vi phạm khác nhau (M1-LIVE-FIX).
+      const key = body.id;
       const res = enqueueRecord({ kind: 'violation', dedupe: 'drop', key, body, evidence: list(evidence).map(e => ({ kind: e.kind, dataUrl: e.dataUrl })) });
       if (res.queued) stats.violationsQueued += 1;
       return { id: body.id, queued: !!res.queued, duplicate: !!res.duplicate, key };

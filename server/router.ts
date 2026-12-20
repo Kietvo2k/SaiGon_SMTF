@@ -8,7 +8,7 @@ import { approveOfficer, registerOfficer } from './routes/officers.ts';
 import { createCommand, getCommand } from './routes/commands.ts';
 import { cleanupSessions } from './routes/cron.ts';
 import { postStationEvents } from './routes/station.ts';
-import { getLive } from './routes/live.ts';
+import { getLive, reconcileLive } from './routes/live.ts';
 
 function routePath(pathname: string): string {
   let path = pathname.replace(/\/+$/, '');
@@ -42,6 +42,7 @@ export async function route(request: Request): Promise<Response> {
     return json(200, { ok: true, service: 'smtf-functions' });
   }
 
+  if (path === '/live/reconcile') return method === 'GET' ? reconcileLive(request) : methodNotAllowed();
   if (path === '/live') return method === 'GET' ? getLive(request) : methodNotAllowed();
 
   let match = /^\/violations\/([^/]+)\/transition$/.exec(path);

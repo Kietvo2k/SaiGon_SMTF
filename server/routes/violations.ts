@@ -16,11 +16,7 @@ import {
   liveSummariesOf,
 } from '../lib/events.ts';
 import type { EventEntry, EventInput } from '../lib/events.ts';
-import {
-  applyLiveSummaryDelta,
-  ensureLiveSummary,
-  publishLiveEvents,
-} from '../lib/live.ts';
+import { ensureLiveSummary, syncLiveAfterCommit } from '../lib/live.ts';
 import { liveSummaryDelta } from '../../shared/transport/live.ts';
 import type { LiveSummaryDelta } from '../../shared/transport/live.ts';
 
@@ -170,8 +166,12 @@ export async function transitionViolation(request: Request, id: string): Promise
   const live = (result as { __live?: { entry: EventEntry; delta: LiveSummaryDelta } }).__live;
   delete (result as { __live?: unknown }).__live;
   if (live) {
-    await publishLiveEvents(rtdb, liveSummariesOf([live.entry]));
-    await applyLiveSummaryDelta(rtdb, live.delta, live.entry.seq, now);
+    await syncLiveAfterCommit(rtdb, {
+      items: liveSummariesOf([live.entry]),
+      delta: live.delta,
+      lastSeq: live.entry.seq,
+      now,
+    });
   }
 
   return json(200, result);

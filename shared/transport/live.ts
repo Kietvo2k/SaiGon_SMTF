@@ -1,14 +1,22 @@
 // Dạng dữ liệu sống công khai trên RTDB: live/events (vòng đệm N mục, không dữ liệu cá nhân)
 // và live/summary (bộ đếm theo trạng thái + tổng tiền cập nhật bằng increment) (M1-QUOTA).
 import { VIOLATION_LIFECYCLE } from '../gen/catalog.ts';
-import type { ViolationCounters } from '../rules/counters.ts';
+import { fineAmountOf } from '../rules/counters.ts';
+import type { CounterViolation, ViolationCounters } from '../rules/counters.ts';
+import { licensePointsUsed } from '../rules/penalty.ts';
 
 export const LIVE_EVENTS_PATH = 'live/events';
 export const LIVE_SUMMARY_PATH = 'live/summary';
 export const LIVE_SEGMENTS_PATH = 'live/segments';
 
+// Mẫu id vi phạm được phép hiện trong tóm tắt công khai (VIO-...). Không để id cán bộ/lệnh/uid lọt ra.
+export const LIVE_EVENT_ID_PATTERN = /^VIO-[A-Za-z0-9_-]{1,80}$/;
+// Server chỉ nhận id vi phạm do trạm gửi khi khớp mẫu này (M1-LIVE-FIX).
+export const STATION_VIOLATION_ID_PATTERN = /^VIO-[A-Za-z0-9_-]{6,80}$/;
+
 export interface LiveEventSummary {
-  id: string;
+  /** Chỉ có khi khớp mẫu id vi phạm VIO-...; sự kiện cán bộ/lệnh không mang id. */
+  id?: string;
   seq: number;
   type: string;
   code: string | null;
@@ -24,6 +32,8 @@ export interface LiveSummary {
   licensePointsUsed: number;
   last_seq: number;
   updated_at: string | null;
+  /** Có sai lệch (giá trị âm bất thường hoặc lần đồng bộ sau commit lỗi) cần đối soát. */
+  dirty: boolean;
 }
 
 export interface LiveSummaryDelta {
@@ -44,10 +54,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function finiteNonNegative(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
-}
-
 function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -56,7 +62,8 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
-// Tóm tắt sự kiện công khai: chỉ id, seq, loại, mã, nút, thời điểm. Tuyệt đối không biển số/hồ sơ.
+// Tóm tắt sự kiện công khai: danh sách trắng trường seq, type, code, node (node_id), at;
+// id chỉ giữ khi khớp mẫu id vi phạm VIO-... Tuyệt đối không biển số/hồ sơ/uid.
 export function buildLiveEventSummary(value: unknown): LiveEventSummary | null {
   const raw = asRecord(value);
   if (!raw) return null;
@@ -64,16 +71,18 @@ export function buildLiveEventSummary(value: unknown): LiveEventSummary | null {
   if (seq === null || !Number.isInteger(seq) || seq <= 0) return null;
   const type = asNonEmptyString(raw.type) ?? asNonEmptyString(raw.event);
   if (!type) return null;
-  const id = asNonEmptyString(raw.id) ?? '';
+  const rawId = asNonEmptyString(raw.id);
   const at = asNonEmptyString(raw.at) ?? asNonEmptyString(raw.t) ?? new Date(0).toISOString();
-  return {
-    id,
+  const summary: LiveEventSummary = {
     seq,
     type,
     code: asNonEmptyString(raw.code),
-    node: asNonEmptyString(raw.node),
+    node: asNonEmptyString(raw.node_id) ?? asNonEmptyString(raw.node),
     at,
   };
+  // id chỉ có mặt khi khớp mẫu id vi phạm VIO-... (không bao giờ copy uid/id cán bộ/lệnh).
+  if (rawId && LIVE_EVENT_ID_PATTERN.test(rawId)) summary.id = rawId;
+  return summary;
 }
 
 // Chấp nhận object theo seq hoặc mảng (giữ tương thích dữ liệu cũ), sắp xếp tăng theo seq.
@@ -106,25 +115,52 @@ export function emptyLiveSummary(): LiveSummary {
     licensePointsUsed: 0,
     last_seq: 0,
     updated_at: null,
+    dirty: false,
   };
 }
 
+function warnNegative(field: string, value: number, dirty: boolean): boolean {
+  if (value < 0) {
+    try {
+      console.warn(`live/summary có giá trị âm ở ${field}: ${value}; đánh dấu dirty để đối soát`);
+    } catch {
+      // Bỏ qua lỗi log.
+    }
+    return true;
+  }
+  return dirty;
+}
+
+// Không ép số âm về 0: giữ nguyên giá trị để thấy sai lệch, log cảnh báo và đánh dấu dirty.
 export function normalizeLiveSummary(value: unknown): LiveSummary | null {
   const raw = asRecord(value);
   if (!raw) return null;
   const rawByStatus = asRecord(raw.byStatus ?? raw.by_status);
   if (!rawByStatus) return null;
+  let dirty = raw.dirty === true;
   const summary = emptyLiveSummary();
   for (const [status, count] of Object.entries(rawByStatus)) {
-    summary.byStatus[status] = finiteNonNegative(count);
+    const numeric = finiteNumber(count) ?? 0;
+    dirty = warnNegative(`byStatus/${status}`, numeric, dirty);
+    summary.byStatus[status] = numeric;
   }
-  summary.totalAmount = finiteNonNegative(raw.totalAmount ?? raw.total_amount);
-  summary.dueAmount = finiteNonNegative(raw.dueAmount ?? raw.due_amount);
-  summary.paidAmount = finiteNonNegative(raw.paidAmount ?? raw.paid_amount);
-  summary.licensePointsUsed = finiteNonNegative(raw.licensePointsUsed ?? raw.license_points_used);
+  const readField = (field: string, rawValue: unknown): number => {
+    const numeric = finiteNumber(rawValue) ?? 0;
+    dirty = warnNegative(field, numeric, dirty);
+    return numeric;
+  };
+  summary.totalAmount = readField('totalAmount', raw.totalAmount ?? raw.total_amount);
+  summary.dueAmount = readField('dueAmount', raw.dueAmount ?? raw.due_amount);
+  summary.paidAmount = readField('paidAmount', raw.paidAmount ?? raw.paid_amount);
+  summary.licensePointsUsed = readField('licensePointsUsed', raw.licensePointsUsed ?? raw.license_points_used);
   const lastSeq = finiteNumber(raw.last_seq ?? raw.lastSeq);
-  summary.last_seq = lastSeq !== null && lastSeq >= 0 ? Math.floor(lastSeq) : 0;
+  if (lastSeq !== null) {
+    const floored = Math.floor(lastSeq);
+    dirty = warnNegative('last_seq', floored, dirty);
+    summary.last_seq = floored;
+  }
   summary.updated_at = asNonEmptyString(raw.updated_at ?? raw.updatedAt);
+  summary.dirty = dirty;
   return summary;
 }
 
@@ -137,14 +173,14 @@ export function countersFromLiveSummary(value: unknown): ViolationCounters | nul
   for (const state of STATES) {
     const count = summary.byStatus[state.id] ?? 0;
     if (count > 0) byStatus[state.id] = count;
-    if (state.paymentAllowed) due += count;
-    if (state.terminal) completed += count;
+    if (state.paymentAllowed) due += Math.max(0, count);
+    if (state.terminal) completed += Math.max(0, count);
   }
   const maxPoints = VIOLATION_LIFECYCLE.licensePointsMax;
   const used = Math.max(0, Math.trunc(summary.licensePointsUsed));
   return {
     due,
-    pendingReview: summary.byStatus[INITIAL_STATE] ?? 0,
+    pendingReview: Math.max(0, summary.byStatus[INITIAL_STATE] ?? 0),
     completed,
     totalAmount: Math.max(0, Math.trunc(summary.totalAmount)),
     dueAmount: Math.max(0, Math.trunc(summary.dueAmount)),
@@ -161,33 +197,31 @@ function recordStatus(record: Record<string, unknown> | null): string | null {
   return asNonEmptyString(record.status);
 }
 
+// Delta dùng đúng hàm shared/rules (fineAmountOf, licensePointsUsed): không tự đọc fine_vnd/points_deducted.
 function effectiveFine(record: Record<string, unknown> | null): number {
   if (!record) return 0;
   const state = STATE_BY_ID.get(recordStatus(record) ?? '');
   if (!state?.pointsDeducted) return 0;
-  return finiteNonNegative(record.fine_vnd);
+  return fineAmountOf(record as CounterViolation);
 }
 
 function dueFine(record: Record<string, unknown> | null): number {
   if (!record) return 0;
   const state = STATE_BY_ID.get(recordStatus(record) ?? '');
   if (!state?.paymentAllowed) return 0;
-  return finiteNonNegative(record.fine_vnd);
+  return fineAmountOf(record as CounterViolation);
 }
 
 function paidFine(record: Record<string, unknown> | null): number {
   if (!record || recordStatus(record) !== 'paid') return 0;
-  return finiteNonNegative(record.fine_vnd);
+  return fineAmountOf(record as CounterViolation);
 }
 
 function usedPoints(record: Record<string, unknown> | null): number {
   if (!record) return 0;
-  const state = STATE_BY_ID.get(recordStatus(record) ?? '');
-  if (!state?.pointsDeducted) return 0;
-  const deducted = finiteNumber(record.points_deducted);
-  if (deducted !== null && deducted > 0) return deducted;
-  const points = finiteNumber(record.points);
-  return points !== null && points > 0 ? points : 0;
+  const status = recordStatus(record);
+  if (!status || !STATE_BY_ID.get(status)?.pointsDeducted) return 0;
+  return licensePointsUsed([{ ...record, status }]);
 }
 
 // Chênh lệch bộ đếm khi một vi phạm đổi trạng thái (oldRecord null = tạo mới).

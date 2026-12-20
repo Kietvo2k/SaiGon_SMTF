@@ -18,14 +18,15 @@ function safeEqual(left: string, right: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-async function authorizeCleanup(request: Request): Promise<void> {
+// Dùng chung cho route cron hằng ngày và admin (GET /api/cron/cleanup, GET /api/live/reconcile).
+export async function authorizeCronOrAdmin(request: Request): Promise<void> {
   const token = bearerToken(request);
   if (!token) throw new HttpError(401, 'UNAUTHORIZED', 'Thiếu token xác thực');
   const secret = process.env.SMTF_CRON_SECRET || process.env.CRON_SECRET || '';
   if (secret && safeEqual(token, secret)) return;
   const actor = await actorFromToken(token);
   if (actor.role !== 'admin') {
-    throw new HttpError(403, 'FORBIDDEN', 'Chỉ admin hoặc cron được dọn phiên');
+    throw new HttpError(403, 'FORBIDDEN', 'Chỉ admin hoặc cron được chạy tác vụ định kỳ');
   }
 }
 
@@ -76,7 +77,7 @@ export async function runLimited<T, R>(
 }
 
 export async function cleanupSessions(request: Request): Promise<Response> {
-  await authorizeCleanup(request);
+  await authorizeCronOrAdmin(request);
   const { db, rtdb } = getFirebase();
   const nowMs = Date.now();
   const cutoffMs = nowMs - SESSION_TTL_MS;

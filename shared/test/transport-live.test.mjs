@@ -13,6 +13,13 @@ import {
   mergeLiveSummaryDeltas,
   normalizeLiveSummary,
 } from '../transport/index.ts';
+import {
+  fineAmountOf,
+  licensePointsUsed,
+  sumDueAmount,
+  sumFineAmounts,
+  sumPaidAmount,
+} from '../rules/index.ts';
 
 const wait = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -50,7 +57,7 @@ function summaryPayload(overrides = {}) {
   };
 }
 
-test('buildLiveEventSummary chỉ giữ id, seq, type, code, node, at; loại bỏ biển số/dữ liệu cá nhân', () => {
+test('buildLiveEventSummary chỉ giữ id (VIO-...), seq, type, code, node (node_id), at; loại bỏ biển số/uid/dữ liệu cá nhân', () => {
   const summary = buildLiveEventSummary({
     id: 'VIO-1',
     seq: 12,
@@ -72,9 +79,75 @@ test('buildLiveEventSummary chỉ giữ id, seq, type, code, node, at; loại b�
     at: '2026-12-20T00:00:12.000Z',
   });
   assert.deepEqual(Object.keys(summary).sort(), ['at', 'code', 'id', 'node', 'seq', 'type']);
+  // Chấp nhận node_id đầu vào; id không khớp mẫu VIO-... bị bỏ (không lộ uid/id cán bộ/lệnh).
+  const fromNodeId = buildLiveEventSummary({
+    id: 'officer-uid-123', seq: 13, type: 'officer.registered', node_id: 'HX-02', at: '2026-12-20T00:00:13.000Z',
+    uid: 'officer-uid-123', fullName: 'Ngô Thị Hạnh', phone: '0900000002',
+  });
+  assert.deepEqual(fromNodeId, {
+    seq: 13, type: 'officer.registered', code: null, node: 'HX-02', at: '2026-12-20T00:00:13.000Z',
+  });
+  assert.deepEqual(Object.keys(fromNodeId).sort(), ['at', 'code', 'node', 'seq', 'type']);
+  assert.equal('id' in fromNodeId, false, 'id chỉ có khi khớp mẫu VIO-...');
   assert.equal(buildLiveEventSummary({ seq: 0, type: 'x' }), null);
   assert.equal(buildLiveEventSummary({ seq: 1 }), null);
   assert.deepEqual(liveEventList({ 2: { seq: 2, type: 'b' }, 1: { seq: 1, type: 'a' } }).map(item => item.seq), [1, 2]);
+});
+
+test('normalizeLiveSummary không ép số âm về 0: giữ giá trị, log cảnh báo và đánh dấu dirty', () => {
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    const clean = normalizeLiveSummary(summaryPayload({ last_seq: 3 }));
+    assert.equal(clean.dirty, false);
+    assert.equal(clean.totalAmount, 1000);
+    const negative = normalizeLiveSummary(summaryPayload({
+      totalAmount: -5, byStatus: { needs_review: -2 }, dirty: true,
+    }));
+    assert.equal(negative.totalAmount, -5, 'giữ giá trị âm để thấy sai lệch');
+    assert.equal(negative.byStatus.needs_review, -2);
+    assert.equal(negative.dirty, true);
+    assert.ok(warnings.length > 0, 'phải log cảnh báo giá trị âm');
+    // counters cho UI vẫn kẹp về không âm.
+    assert.equal(countersFromLiveSummary(negative).totalAmount, 0);
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('liveSummaryDelta gọi đúng shared/rules (fineAmountOf, licensePointsUsed): points_deducted=0, thiếu trường, amount_vnd', () => {
+  const oldNeeds = { status: 'needs_review', fine_vnd: 18_000_000, points: 4 };
+  // points_deducted = 0 là giá trị có thật (không được rơi về points = 4).
+  const zeroDeducted = { status: 'confirmed', fine_vnd: 18_000_000, points: 4, points_deducted: 0 };
+  const deltaZero = liveSummaryDelta(oldNeeds, zeroDeducted);
+  assert.equal(deltaZero.totalAmount, fineAmountOf(zeroDeducted));
+  assert.equal(deltaZero.totalAmount, sumFineAmounts([zeroDeducted]));
+  assert.equal(deltaZero.licensePointsUsed, licensePointsUsed([zeroDeducted]) - licensePointsUsed([oldNeeds]));
+  assert.equal(deltaZero.licensePointsUsed, 0);
+  // Thiếu trường points_deducted: rơi về points theo đúng shared/rules.
+  const missingDeducted = { status: 'confirmed', points: 4 };
+  const deltaMissing = liveSummaryDelta(null, missingDeducted);
+  assert.equal(deltaMissing.licensePointsUsed, licensePointsUsed([missingDeducted]));
+  assert.equal(deltaMissing.licensePointsUsed, 4);
+  assert.equal(deltaMissing.totalAmount, fineAmountOf(missingDeducted));
+  // amount_vnd thay cho fine_vnd: fineAmountOf phải đọc amount_vnd.
+  const amountVnd = { status: 'notified', amount_vnd: 500_000, points: 4, points_deducted: 0 };
+  const deltaAmount = liveSummaryDelta(null, amountVnd);
+  assert.equal(fineAmountOf(amountVnd), 500_000);
+  assert.equal(deltaAmount.totalAmount, sumFineAmounts([amountVnd]));
+  assert.equal(deltaAmount.dueAmount, sumDueAmount([amountVnd]));
+  assert.equal(deltaAmount.paidAmount, sumPaidAmount([amountVnd]));
+  assert.equal(deltaAmount.totalAmount, 500_000);
+  assert.equal(deltaAmount.dueAmount, 500_000);
+  assert.equal(deltaAmount.licensePointsUsed, 0);
+  // Đổi sang paid: khớp hiệu các hàm shared/rules.
+  const paid = { ...amountVnd, status: 'paid' };
+  const deltaPaid = liveSummaryDelta(amountVnd, paid);
+  assert.equal(deltaPaid.totalAmount, sumFineAmounts([paid]) - sumFineAmounts([amountVnd]));
+  assert.equal(deltaPaid.dueAmount, sumDueAmount([paid]) - sumDueAmount([amountVnd]));
+  assert.equal(deltaPaid.paidAmount, sumPaidAmount([paid]) - sumPaidAmount([amountVnd]));
+  assert.equal(deltaPaid.paidAmount, 500_000);
 });
 
 test('liveSummaryDelta và countersFromLiveSummary khớp vòng đời shared/catalog', () => {

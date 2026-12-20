@@ -140,7 +140,7 @@ async function seedEvent(seq, type, payload = {}) {
 
 async function seedLiveEvent(seq, type, overrides = {}) {
   const item = {
-    id: `V-${seq}`,
+    id: `VIO-${seq}`,
     seq,
     type,
     code: 'RED-LIGHT',
@@ -566,7 +566,7 @@ test('subscribe nghe live/events RTDB theo seq, resync sau mở lại tab không
   assert.deepEqual(received.map(item => item.seq), [1, 2]);
   assert.equal(received[0].event, 'violation.notified');
   assert.ok(!Number.isNaN(Date.parse(received[0].t)));
-  assert.equal(received[0].data.id, 'V-1');
+  assert.equal(received[0].data.id, 'VIO-1');
   assert.equal(received[0].data.code, 'RED-LIGHT');
   assert.equal(received[0].data.node, 'HX-01');
   assert.equal(JSON.stringify(received[0]).includes('plate'), false, 'sự kiện công khai không có biển số');
@@ -882,7 +882,7 @@ test('phiên public dùng Anonymous Auth, ghi sessions/{uid} và giới hạn l�
   );
 });
 
-test('nguồn reset: bỏ seq cũ và đồng bộ lại bằng snapshot từ live/summary', { skip: SKIP_REASON }, async () => {
+test('snapshot có seq nhỏ hơn mốc đã lưu không coi là reset: giữ con trỏ đã lưu, không tua ngược', { skip: SKIP_REASON }, async () => {
   await clearFirestore();
   await clearRtdb();
   await seedLiveEvent(1, 'violation.notified');
@@ -890,28 +890,85 @@ test('nguồn reset: bỏ seq cũ và đồng bộ lại bằng snapshot từ li
   await seedLiveEvent(3, 'violation.notified');
   await seedLiveSummary({ last_seq: 3 });
   const storage = makeStorage();
-  const storageKey = 'smtf:test:reset';
+  const storageKey = 'smtf:test:no-reset';
   const transport = makeTransport({ credentials: OFFICER, storage, storageKey });
   const before = await transport.snapshot();
   assert.equal(before.last_seq, 3);
   assert.equal(storage.getItem(storageKey), '3');
   assert.equal(transport.getMetrics().firestoreReads, 0);
 
-  // Nguồn reset: xoá vòng đệm cũ, bắt đầu lại từ seq 1.
+  // Nguồn trả seq nhỏ hơn mốc đã lưu: KHÔNG coi là reset, không tua con trỏ seq về sau.
   await adminRtdb.ref('live/events').remove();
   await seedLiveEvent(1, 'violation.notified');
   await seedLiveSummary({ last_seq: 1 });
-  const afterReset = await transport.snapshot();
-  assert.equal(afterReset.last_seq, 1);
-  assert.equal(storage.getItem(storageKey), '1');
+  const afterLower = await transport.snapshot();
+  assert.equal(afterLower.last_seq, 1);
+  assert.equal(storage.getItem(storageKey), '3', 'mốc seq đã lưu không bị lùi');
 
   const seen = [];
   const stop = transport.subscribe(message => seen.push(message.seq), { sinceSeq: undefined });
   await wait(150);
-  await seedLiveEvent(2, 'violation.appealed');
-  await waitFor(() => seen.includes(2), { label: 'nhận sự kiện sau reset' });
-  assert.deepEqual(seen, [2]);
+  await seedLiveEvent(4, 'violation.appealed');
+  await waitFor(() => seen.includes(4), { label: 'nhận sự kiện sau mốc đã lưu' });
+  await wait(100);
+  assert.deepEqual(seen, [4], 'sự kiện seq 4 phát đúng một lần, không lặp');
+  assert.equal(storage.getItem(storageKey), '4');
   stop();
+  transport.dispose();
+});
+
+test('publish đảo thứ tự (seq 6 trước 5) từ RTDB: giữ đệm, phát [5, 6], không mất và không lặp', { skip: SKIP_REASON }, async () => {
+  await clearFirestore();
+  await clearRtdb();
+  await seedLiveEvent(4, 'violation.notified');
+  await seedLiveSummary({ last_seq: 4 });
+  const transport = makeTransport({ credentials: OFFICER, storage: makeStorage(), resyncDelayMs: 2000 });
+  const seen = [];
+  const stop = transport.subscribe(message => seen.push(message.seq), { sinceSeq: 4 });
+  await wait(250);
+  await seedLiveEvent(6, 'violation.confirmed');
+  await wait(150);
+  assert.deepEqual(seen, [], 'chưa phát seq 6 khi còn thiếu seq 5');
+  await seedLiveEvent(5, 'violation.notified');
+  await waitFor(() => seen.length === 2, { label: 'nhận đủ [5, 6] theo thứ tự' });
+  await wait(200);
+  assert.deepEqual(seen, [5, 6], 'phát theo thứ tự, không mất và không lặp');
+  stop();
+  transport.dispose();
+});
+
+test('người xem ẩn danh cold path (thiếu live/summary): gọi GET /api/live, 0 lượt đọc Firestore', { skip: SKIP_REASON }, async () => {
+  await clearFirestore();
+  await clearRtdb();
+  const calls = [];
+  const payload = {
+    summary: {
+      byStatus: { needs_review: 0, confirmed: 0, notified: 1, paid: 0, appealed: 0, upheld: 0, cancelled: 0, dismissed: 0 },
+      totalAmount: 1000, dueAmount: 1000, paidAmount: 0, licensePointsUsed: 0, last_seq: 5,
+      updated_at: '2026-12-20T00:00:00.000Z',
+    },
+    events: [{ id: 'VIO-0005', seq: 5, type: 'violation.notified', code: 'RED-LIGHT', node: 'HX-01', at: '2026-12-20T00:00:05.000Z' }],
+    last_seq: 5,
+  };
+  const fakeFetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method || 'GET' });
+    return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const transport = makeTransport({
+    credentials: { anonymous: true },
+    storage: makeStorage(),
+    apiBaseUrl: 'http://127.0.0.1:8940',
+    fetch: fakeFetch,
+  });
+  const snap = await transport.snapshot();
+  assert.equal(snap.last_seq, 5);
+  assert.equal(snap.counters.due, 1);
+  assert.equal(snap.counters.totalAmount, 1000);
+  assert.equal(calls.length, 1, 'cold path ẩn danh gọi GET /api/live đúng một lần');
+  assert.equal(calls[0].url, 'http://127.0.0.1:8940/api/live');
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(transport.getMetrics().firestoreReads, 0, 'ẩn danh không đọc Firestore kể cả khi thiếu summary');
+  assert.ok(transport.getMetrics().rtdbReads >= 1);
   transport.dispose();
 });
 
