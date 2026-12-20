@@ -119,6 +119,66 @@
       "fov_deg": 68,
       "range_m": 80,
       "label": "Đinh Bộ Lĩnh × Điện Biên Phủ · hướng về Điện Biên Phủ phía Nam"
+    },
+    {
+      "camera_id": "CAM-BC-001",
+      "junction_id": "BC-01",
+      "x": -1450,
+      "z": -2608,
+      "height_m": 11,
+      "yaw_deg": 334.3,
+      "pitch_deg": -26,
+      "fov_deg": 68,
+      "range_m": 80,
+      "label": "Phan Đăng Lưu × Lê Quang Định · hướng vào nút giao"
+    },
+    {
+      "camera_id": "CAM-BC-002",
+      "junction_id": "BC-03",
+      "x": 561,
+      "z": -3157,
+      "height_m": 11,
+      "yaw_deg": 195.4,
+      "pitch_deg": -26,
+      "fov_deg": 68,
+      "range_m": 80,
+      "label": "Ung Văn Khiêm × Nguyễn Gia Trí · hướng vào nút giao"
+    },
+    {
+      "camera_id": "CAM-BC-003",
+      "junction_id": "BC-04",
+      "x": 1131,
+      "z": -2706,
+      "height_m": 11,
+      "yaw_deg": 239,
+      "pitch_deg": -26,
+      "fov_deg": 68,
+      "range_m": 80,
+      "label": "Ung Văn Khiêm × Nguyễn Văn Thương · hướng vào nút giao"
+    },
+    {
+      "camera_id": "CAM-BC-004",
+      "junction_id": "BC-05",
+      "x": 732,
+      "z": -2290,
+      "height_m": 11,
+      "yaw_deg": 206.6,
+      "pitch_deg": -26,
+      "fov_deg": 68,
+      "range_m": 80,
+      "label": "Điện Biên Phủ × Nguyễn Văn Thương · hướng vào nút giao"
+    },
+    {
+      "camera_id": "CAM-BC-005",
+      "junction_id": "BC-06",
+      "x": 963,
+      "z": -2100,
+      "height_m": 11,
+      "yaw_deg": 203.2,
+      "pitch_deg": -26,
+      "fov_deg": 68,
+      "range_m": 80,
+      "label": "Điện Biên Phủ × Nguyễn Hữu Cảnh · hướng vào nút giao"
     }
   ]
 }

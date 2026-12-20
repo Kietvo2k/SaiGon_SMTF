@@ -29,12 +29,13 @@ globalThis.window = globalThis;
 require(path.resolve('outputs/hcmc-poc/data/road-graph-31.js'));
 const G = globalThis.ROAD_GRAPH_31;
 
-test('kế hoạch đèn 3D lấy nguyên từ catalog, giữ 6 nút và 5 cụm', () => {
+test('kế hoạch đèn 3D lấy nguyên từ catalog, giữ 6 nút HX và thêm 6 nút khu Bắc', () => {
   assert.equal(SIGNAL_PLAN_32_VERSION, 'signal-plan-32a');
-  assert.equal(SIGNAL_PLAN_32.length, 6);
+  assert.equal(SIGNAL_PLAN_32.length, 12);
   assert.deepEqual(SIGNAL_PLAN_32.map(r => ({ ...r })), CATALOG_SIGNAL_PLAN.map(r => ({ ...r })));
   assert.equal(SIGNAL_PLAN_32[0].name, 'Ngã tư Hàng Xanh');
   assert.equal(SIGNAL_PLAN_32[5].osm_id, 1497276515);
+  assert.deepEqual(SIGNAL_PLAN_32.slice(6).map(r => r.node_id), ['BC-01', 'BC-02', 'BC-03', 'BC-04', 'BC-05', 'BC-06']);
 });
 
 test('3D biết đủ 12 mã vi phạm, có STOP-LINE và NO-PRIORITY, nhãn khớp catalog', () => {
@@ -85,8 +86,8 @@ test('nút cấm rẽ, VMS, API mặc định và nút kịch bản đều lấy
 });
 
 test('prepareSmart32 không gọi mạng, trả nodeMap và camera từ catalog với tên nút ×', async () => {
-  assert.equal(NODE_MAP_32.length, 6);
-  assert.equal(CAMERAS_32.length, 10);
+  assert.equal(NODE_MAP_32.length, 12);
+  assert.equal(CAMERAS_32.length, 15);
   const savedFetch = globalThis.fetch;
   let fetchCalls = 0;
   globalThis.fetch = () => { fetchCalls++; throw new Error('không được gọi fetch nhịp này'); };
@@ -97,8 +98,8 @@ test('prepareSmart32 không gọi mạng, trả nodeMap và camera từ catalog 
     globalThis.fetch = savedFetch;
   }
   assert.equal(fetchCalls, 0);
-  assert.equal(prep.nodeMap.length, 6);
-  assert.equal(prep.cameras.length, 10);
+  assert.equal(prep.nodeMap.length, 12);
+  assert.equal(prep.cameras.length, 15);
   for (const node of prep.nodeMap) {
     assert.ok(!String(node.label).includes('∩'), node.node_id);
     assert.ok(String(node.label).includes('×'), node.node_id);
@@ -109,6 +110,6 @@ test('prepareSmart32 không gọi mạng, trả nodeMap và camera từ catalog 
     assert.equal(cam.node_id, cam.junction_id, cam.camera_id);
     assert.ok(!String(cam.label).includes('∩'), cam.camera_id);
   }
-  assert.equal(prep.signalPlan.signalNodes.length, 6);
-  assert.equal(prep.signalPlan.clusters.length, 5);
+  assert.equal(prep.signalPlan.signalNodes.length, 12);
+  assert.equal(prep.signalPlan.clusters.length, 10);
 });

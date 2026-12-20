@@ -186,7 +186,10 @@ function roadCenter32(graph, pred) {
 }
 
 export function buildNorthViews32({ graph = null, nodeMap = [], registry = null } = {}) {
-  const hx = [centerOf32((nodeMap || []).map(m => m.x)) ?? -130, 0, centerOf32((nodeMap || []).map(m => m.z)) ?? -2450];
+  // Góc cận cảnh Hàng Xanh lấy tâm các nút HX, không tính nút khu Bắc khác trong NODE_MAP_32.
+  const hxNodes = (nodeMap || []).filter(m => m && /^HX-/.test(String(m.node_id || '')));
+  const centerNodes = hxNodes.length ? hxNodes : (nodeMap || []);
+  const hx = [centerOf32(centerNodes.map(m => m.x)) ?? -130, 0, centerOf32(centerNodes.map(m => m.z)) ?? -2450];
   const l81 = placeAnchor32(registry, 'place-landmark-81') || [1137.3, 0, -1758.13];
   const sgIds = new Set(((registry && registry.entries) || [])
     .filter(e => e && e.kind === 'bridge' && /^Cầu Sài Gòn/.test(e.label || ''))

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
 import { buildSignalPlan32, SIGNAL_PLAN_32, SIGNAL_PLAN_32_VERSION } from '../signal-plan-32.js?v=32a';
+import { NODE_MAP_32 } from '../catalog-gen.js?v=1';
 
 const require = createRequire(import.meta.url);
 globalThis.window = globalThis;
@@ -19,11 +20,21 @@ test('chỉ đánh dấu nhánh nội bộ khi hai đầu thuộc cùng cụm, k
   assert.equal(p.internalSt.has((G.edges.length+1)*2),false);
 });
 
-test('đủ 6 nút Hàng Xanh, chỉ số nút khớp osm_id', () => {
+test('node_map di sản 6 nút Hàng Xanh: chỉ dựng đúng 6 nút, chỉ số nút khớp osm_id', () => {
   assert.equal(SIGNAL_PLAN_32_VERSION, 'signal-plan-32a');
   assert.equal(plan.signalNodes.length, 6);
+  const osmInMap = new Set(nodeMap.map(n => n.osm_id));
   const index = new Map(G.nodes.map((n, i) => [n.id, i]));
-  for (const row of SIGNAL_PLAN_32) assert.ok(plan.signalNodes.includes(index.get(row.osm_id)), row.node_id);
+  for (const row of SIGNAL_PLAN_32.filter(r => osmInMap.has(r.osm_id))) assert.ok(plan.signalNodes.includes(index.get(row.osm_id)), row.node_id);
+  assert.equal(SIGNAL_PLAN_32.filter(r => osmInMap.has(r.osm_id)).length, 6);
+});
+
+test('node_map đầy đủ từ catalog: 12 nút, 10 cụm gồm Bac-01..05', () => {
+  const full = buildSignalPlan32({ graph: G, nodeMap: NODE_MAP_32 });
+  assert.equal(full.signalNodes.length, 12);
+  assert.equal(full.clusters.length, 10);
+  assert.ok(full.clusters.some(c => c.cluster_id === 'Bac-01' && c.nodeIds.length === 2));
+  for (const id of ['Bac-02', 'Bac-03', 'Bac-04', 'Bac-05']) assert.ok(full.clusters.some(c => c.cluster_id === id), id);
 });
 
 test('HX-01 và HX-05 cùng cụm HX-C1, chung offset; cụm khác nhau offset', () => {

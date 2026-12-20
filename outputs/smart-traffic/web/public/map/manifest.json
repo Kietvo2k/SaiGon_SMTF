@@ -11,8 +11,8 @@
   "attribution": "© OpenStreetMap contributors, ODbL 1.0.",
   "counts": {
     "roads": 1096,
-    "junctions": 6,
-    "cameras": 10,
+    "junctions": 12,
+    "cameras": 15,
     "water": 29,
     "green": 71,
     "graphNodes": 983,
@@ -21,12 +21,12 @@
   },
   "files": {
     "roads.geojson": 223432,
-    "junctions.geojson": 3183,
-    "cameras.geojson": 5229,
+    "junctions.geojson": 6199,
+    "cameras.geojson": 7733,
     "boundary.geojson": 848,
     "water.geojson": 47626,
     "green.geojson": 27641,
     "heat.json": 94280,
-    "route-graph.json": 230516
+    "route-graph.json": 230648
   }
 }

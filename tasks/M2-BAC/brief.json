@@ -1,0 +1,30 @@
+{
+  "task": "M2-BAC",
+  "role": "code",
+  "branch": "plan12/m2-bac",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m2-bac",
+  "baseSha": "98107492f28d395385f79c71bfd35cf91b668fc3",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-CATALOG"],
+  "writablePaths": [
+    "shared/catalog/",
+    "shared/gen/",
+    "outputs/hcmc-poc/catalog-gen.js",
+    "outputs/hcmc-poc/signal-plan-32.js",
+    "outputs/hcmc-poc/smart-app-32.js",
+    "outputs/hcmc-poc/test/catalog-32.test.mjs",
+    "outputs/hcmc-poc/test/signal-plan-32.test.mjs",
+    "firebase/seed-data.mjs",
+    "outputs/smart-traffic/web/public/map/",
+    "shared/test/",
+    "tasks/M2-BAC/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M2-BAC/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "Cụm Bac-01 gồm hai OSM node: BC-01 và BC-02 cùng clusterId Bac-01, cùng offsetS 40; chỉ BC-01 có camera CAM-BC-001 nhìn vào nút. Khi kế hoạch đèn chỉ nhận node_map di sản 6 nút HX thì vẫn ra 6 nút/5 cụm nên hash 31A c05ce91e không đổi; với NODE_MAP_32 đầy đủ thì có 12 nút/10 cụm.",
+  "firstCheck": "npm run check"
+}
