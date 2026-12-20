@@ -96,12 +96,12 @@ export function allowedRoles(from: string, to: string): readonly string[] {
 export function canTransition(from: string, to: string, role: string): boolean {
   if (typeof from !== 'string' || typeof to !== 'string' || typeof role !== 'string') return false;
   const transition = TRANSITION_BY_EDGE.get(edgeKey(from, to));
-  return !!transition && transition.roles.includes(role);
+  return !!transition && (transition.roles as readonly string[]).includes(role);
 }
 
 export function availableTransitions(from: string, role: string): readonly ViolationLifecycleTransition[] {
   if (typeof from !== 'string' || typeof role !== 'string') return [];
-  return VIOLATION_LIFECYCLE.transitions.filter(t => t.from === from && t.roles.includes(role));
+  return VIOLATION_LIFECYCLE.transitions.filter(t => t.from === from && (t.roles as readonly string[]).includes(role));
 }
 
 // Chỉ nộp được khi trạng thái cho phép nộp (notified) và đúng vai trò nộp.
@@ -144,7 +144,7 @@ export function applyTransition<R extends ViolationRecord>(
   if (!transition) {
     throw new TransitionError('INVALID_TRANSITION', `Không thể chuyển ${from} → ${to}`, from, to, role);
   }
-  if (!transition.roles.includes(role)) {
+  if (!(transition.roles as readonly string[]).includes(role)) {
     throw new TransitionError('ROLE_FORBIDDEN', `Vai trò ${role} không được chuyển ${from} → ${to}`, from, to, role);
   }
 

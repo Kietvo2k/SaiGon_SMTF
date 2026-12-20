@@ -24,12 +24,13 @@ import {
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
   setDoc,
   sum as firestoreSum,
   terminate as terminateFirestore,
   where,
 } from 'firebase/firestore';
-import type { Firestore, Query, QueryConstraint } from 'firebase/firestore';
+import type { Firestore } from 'firebase/firestore';
 import {
   connectDatabaseEmulator,
   get as rtdbGetOnce,
@@ -44,9 +45,7 @@ import type { Database } from 'firebase/database';
 import { connectAuthEmulator, getAuth, signInAnonymously, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import type { Auth } from 'firebase/auth';
 import { CAMERAS, CLUSTERS, JUNCTIONS, VIOLATION_LIFECYCLE } from '../gen/catalog.ts';
-import { fineAmountOf, isDue } from '../rules/counters.ts';
 import type { ViolationCounters } from '../rules/counters.ts';
-import { licensePointsUsed } from '../rules/penalty.ts';
 import {
   ApiError,
   COMMAND_EXPIRED_REASON,
@@ -243,6 +242,7 @@ interface EventSubscriber {
   topic?: string;
   cursor: number;
   closed: boolean;
+  pendingStart: boolean;
   unsubscribeQuery: (() => void) | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -525,9 +525,8 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
         metrics.firestoreReads += 1;
         return asNumber((snapshot.data() as { count?: number }).count, 0);
       };
-      const sumField = async (constraints: QueryConstraint[], field: string): Promise<number> => {
-        const q: Query = query(violations, ...constraints);
-        const snapshot = await getAggregateFromServer(q, { total: firestoreSum(field) });
+      const readAggregate = async (promise: Promise<{ data: () => unknown }>): Promise<number> => {
+        const snapshot = await promise;
         metrics.firestoreReads += 1;
         return asNumber((snapshot.data() as { total?: number }).total, 0);
       };
@@ -542,55 +541,26 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
       const dueStatuses = states.filter(state => state.paymentAllowed).map(state => state.id);
       const pointStatuses = states.filter(state => state.pointsDeducted).map(state => state.id);
       const terminalStatuses = states.filter(state => state.terminal).map(state => state.id);
-      // Truy vấn phụ lấy đúng các tài liệu mà tổng lưu sẵn khác cách tính của shared/rules/counters:
-      // - SPEED: shared/rules tính lại từ catalog (thiếu số đo tốc độ -> chưa xác minh, 0 đồng/0 điểm),
-      //   còn chứng từ có thể lưu sẵn mức phạt theo kịch bản.
-      // - penalty.verified = false: khoản chưa xác minh không được tính tiền dù có vnd_min.
-      const readCorrectionDocs = async (constraints: QueryConstraint[]): Promise<Record<string, unknown>[]> => {
-        const snapshot = await getDocs(query(violations, ...constraints));
-        metrics.firestoreReads += Math.max(1, snapshot.docs.length);
-        return snapshot.docs.map(item => item.data() as Record<string, unknown>);
-      };
-      const [totalAmountRaw, dueAmountRaw, paidAmountRaw, pointsRaw, speedDocs, unverifiedDocs] = await Promise.all([
-        // Tổng tiền chỉ tính vi phạm còn hiệu lực (pointsDeducted), khớp sumFineAmounts của shared/rules.
-        pointStatuses.length ? sumField([where('status', 'in', pointStatuses)], 'penalty.vnd_min') : Promise.resolve(0),
-        dueStatuses.length ? sumField([where('status', 'in', dueStatuses)], 'penalty.vnd_min') : Promise.resolve(0),
-        sumField([where('status', '==', 'paid')], 'penalty.vnd_min'),
+      // Chỉ count() và sum('fine_vnd')/sum('points') đã chuẩn hoá khi ghi: số lượt đọc cố định
+      // (12 truy vấn tổng hợp), không phụ thuộc số bản ghi và không tải danh sách vi phạm.
+      const [totalAmountRaw, dueAmountRaw, paidAmountRaw, pointsRaw] = await Promise.all([
         pointStatuses.length
-          ? sumField([where('status', 'in', pointStatuses)], 'penalty.license_deduction_points')
+          ? readAggregate(getAggregateFromServer(query(violations, where('status', 'in', pointStatuses)), { total: firestoreSum('fine_vnd') }))
           : Promise.resolve(0),
-        readCorrectionDocs([where('violation_code', '==', 'SPEED')]),
-        readCorrectionDocs([where('penalty.verified', '==', false)]),
+        dueStatuses.length
+          ? readAggregate(getAggregateFromServer(query(violations, where('status', 'in', dueStatuses)), { total: firestoreSum('fine_vnd') }))
+          : Promise.resolve(0),
+        readAggregate(getAggregateFromServer(query(violations, where('status', '==', 'paid')), { total: firestoreSum('fine_vnd') })),
+        pointStatuses.length
+          ? readAggregate(getAggregateFromServer(query(violations, where('status', 'in', pointStatuses)), { total: firestoreSum('points') }))
+          : Promise.resolve(0),
       ]);
-      const corrections = new Map<string, Record<string, unknown>>();
-      for (const doc of [...speedDocs, ...unverifiedDocs]) {
-        const id = typeof doc.id === 'string' && doc.id ? doc.id : null;
-        if (id) corrections.set(id, doc);
-      }
-      let totalDelta = 0;
-      let dueDelta = 0;
-      let paidDelta = 0;
-      let pointsDelta = 0;
-      const pointsStateIds = new Set(pointStatuses);
-      for (const doc of corrections.values()) {
-        const violation = doc as Parameters<typeof fineAmountOf>[0];
-        const penalty = asRecord(doc.penalty);
-        const storedAmount = asNumber(penalty.vnd_min, 0);
-        const sharedAmount = fineAmountOf(violation);
-        const status = String(doc.status ?? '');
-        if (pointsStateIds.has(status)) totalDelta += sharedAmount - storedAmount;
-        if (isDue(violation)) dueDelta += sharedAmount - storedAmount;
-        if (status === 'paid') paidDelta += sharedAmount - storedAmount;
-        const storedPoints = pointsStateIds.has(status) ? asNumber(penalty.license_deduction_points, 0) : 0;
-        const sharedPoints = licensePointsUsed([violation]);
-        pointsDelta += sharedPoints - storedPoints;
-      }
       const sumById = (ids: string[]) => ids.reduce((total, id) => total + (byId[id] ?? 0), 0);
       const maxPoints = VIOLATION_LIFECYCLE.licensePointsMax;
-      const totalAmount = Math.max(0, totalAmountRaw + totalDelta);
-      const dueAmount = Math.max(0, dueAmountRaw + dueDelta);
-      const paidAmount = Math.max(0, paidAmountRaw + paidDelta);
-      const used = Math.max(0, pointsRaw + pointsDelta);
+      const totalAmount = Math.max(0, totalAmountRaw);
+      const dueAmount = Math.max(0, dueAmountRaw);
+      const paidAmount = Math.max(0, paidAmountRaw);
+      const used = Math.max(0, pointsRaw);
       return {
         due: sumById(dueStatuses),
         pendingReview: byId[VIOLATION_LIFECYCLE.initialState] ?? 0,
@@ -773,7 +743,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
       if (reset) {
         // Nguồn reset: bỏ seq cũ, đồng bộ lại từ snapshot; listener đang chạy nghe tiếp từ mốc mới.
         for (const sub of subscribers) {
-          if (sub.closed) continue;
+          if (sub.closed || sub.pendingStart) continue;
           sub.cursor = maxSeq;
           detachQuery(sub);
           attachSubscriber(sub);
@@ -847,13 +817,14 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
           })
           .filter(item => Number.isInteger(item.seq) && item.seq > sub.cursor)
           .sort((a, b) => a.seq - b.seq);
+        const fresh = docs.filter(item => item.seq > sub.cursor);
         if (first) {
           first = false;
-          metrics.firestoreReads += 1 + docs.length;
-        } else if (docs.length) {
-          metrics.firestoreReads += docs.length;
+          metrics.firestoreReads += 1 + fresh.length;
+        } else if (fresh.length) {
+          metrics.firestoreReads += fresh.length;
         }
-        for (const item of docs) {
+        for (const item of fresh) {
           if (sub.closed || disposed) return;
           if (item.seq <= sub.cursor) continue;
           sub.cursor = item.seq;
@@ -881,27 +852,47 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
 
   function subscribe(listener: (message: EventEnvelope) => void, options: SubscribeOptions = {}): () => void {
     const stored = lastSeq ?? readStoredSeq(storage, storageKey);
-    const start = options.sinceSeq ?? stored ?? 0;
+    const hasStart = options.sinceSeq !== undefined || stored !== null;
+    const initial = options.sinceSeq ?? stored ?? 0;
     const sub: EventSubscriber = {
       listener,
       topic: options.topic,
-      cursor: Number.isFinite(start) && start >= 0 ? start : 0,
+      cursor: Number.isFinite(initial) && initial >= 0 ? initial : 0,
       closed: false,
+      pendingStart: !hasStart,
       unsubscribeQuery: null,
       retryTimer: null,
     };
     subscribers.add(sub);
-    if (!auth.currentUser && config.credentials) {
-      ensureSignedIn()
-        .then(() => {
-          if (!sub.closed) attachSubscriber(sub);
-        })
-        .catch(() => {
-          if (!sub.closed) attachSubscriber(sub);
-        });
-    } else {
+    const begin = async (): Promise<void> => {
+      if (!hasStart) {
+        // Không có sinceSeq lẫn mốc lưu: bắt đầu từ seq cuối (một truy vấn limit(1) giảm dần),
+        // không đọc toàn bộ lịch sử sự kiện.
+        try {
+          await ensureSignedIn();
+          const maxSeq = await readLastSeqFromEvents();
+          if (sub.closed) return;
+          if (maxSeq !== null) {
+            sub.cursor = maxSeq;
+            if (lastSeq === null || maxSeq > lastSeq) persistSeq(maxSeq);
+          }
+        } catch {
+          // Không đọc được mốc thì nghe từ 0; quyền sẽ do listener báo.
+        }
+      }
+      if (sub.closed) return;
+      if (!auth.currentUser && config.credentials) {
+        try {
+          await ensureSignedIn();
+        } catch {
+          // Listener sẽ báo lỗi quyền nếu không đăng nhập được.
+        }
+      }
+      if (sub.closed) return;
+      sub.pendingStart = false;
       attachSubscriber(sub);
-    }
+    };
+    void begin();
     return () => {
       if (sub.closed) return;
       sub.closed = true;
@@ -912,7 +903,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
 
   function resync(): void {
     for (const sub of subscribers) {
-      if (sub.closed) continue;
+      if (sub.closed || sub.pendingStart) continue;
       sub.cursor = lastSeq ?? readStoredSeq(storage, storageKey) ?? sub.cursor;
       detachQuery(sub);
       attachSubscriber(sub);
@@ -1111,6 +1102,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
   ): Promise<CommandResult> {
     return new Promise<CommandResult>((resolve, reject) => {
       let settled = false;
+      let expiryReported = false;
       const commandRef = ref(database, `commands/${commandId}`);
       let unsubscribe: (() => void) | null = null;
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -1143,6 +1135,13 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
         signal?.removeEventListener('abort', onAbort);
       }
 
+      function reportExpired(): void {
+        if (expiryReported) return;
+        expiryReported = true;
+        // Tự đánh expired ở client thì gọi GET /api/commands/:id để Function ghi expired trên RTDB.
+        void request({ method: 'GET', path: `/api/commands/${encodeURIComponent(commandId)}` }).catch(() => {});
+      }
+
       function finish(result: CommandResult): void {
         if (settled) return;
         settled = true;
@@ -1172,6 +1171,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
         if (timer) clearTimeout(timer);
         const remaining = Math.max(0, deadlineOf(raw) - now());
         timer = setTimeout(() => {
+          reportExpired();
           finish({
             command_id: commandId,
             status: 'expired',
@@ -1183,6 +1183,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
 
       function checkExpired(raw: Record<string, unknown> | null): boolean {
         if (now() >= deadlineOf(raw)) {
+          reportExpired();
           finish(normalizeCommandResult(raw, commandId, 'expired'));
           return true;
         }
@@ -1232,6 +1233,7 @@ export function createFirebaseTransport(config: FirebaseTransportConfig = {}): F
             }
             const deadline = deadlineOf(raw);
             if (now() >= deadline) {
+              reportExpired();
               finish(normalizeCommandResult(raw, commandId, 'expired'));
               return;
             }
@@ -1408,7 +1410,8 @@ export async function openPublicSession(config: FirebasePublicSessionConfig = {}
     }
     const data: Record<string, unknown> = {
       ...patch,
-      updatedAt: new Date(nowMs).toISOString(),
+      // Rules bắt updatedAt == request.time và cách nhau tối thiểu 2 giây.
+      updatedAt: serverTimestamp(),
       writes: stamps.length + 1,
     };
     if (Object.keys(data).length > 32) {

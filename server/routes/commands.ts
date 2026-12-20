@@ -8,6 +8,8 @@ import { getFirebase } from '../lib/firebase.ts';
 import { appendEvent } from '../lib/events.ts';
 
 export const COMMAND_TTL_MS = 10_000;
+export const COMMAND_TYPES = ['signal.phase', 'signal.plan', 'vms.message', 'lane.restrict'] as const;
+export const COMMAND_PAYLOAD_MAX_BYTES = 2048;
 const COMMAND_ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
 
 function commandView(data: Record<string, unknown>): Record<string, unknown> {
@@ -25,6 +27,9 @@ export async function createCommand(request: Request): Promise<Response> {
   const actor = await requireActor(request, ['commander', 'admin']);
   const body = await readJson(request);
   const type = requireString(body.type ?? body.action ?? body.kind, 'type', { max: 64 });
+  if (!(COMMAND_TYPES as readonly string[]).includes(type)) {
+    throw new HttpError(422, 'VALIDATION', `type phải là một trong: ${COMMAND_TYPES.join(', ')}`);
+  }
   const rawId = body.command_id ?? body.commandId;
   const commandId = rawId === undefined || rawId === null || rawId === ''
     ? `cmd-${randomUUID().replace(/-/g, '').slice(0, 12)}`
@@ -35,6 +40,13 @@ export async function createCommand(request: Request): Promise<Response> {
       throw new HttpError(422, 'VALIDATION', 'payload phải là đối tượng JSON');
     }
     payload = body.payload;
+  }
+  const payloadBytes = Buffer.byteLength(JSON.stringify(payload ?? {}), 'utf8');
+  if (payloadBytes > COMMAND_PAYLOAD_MAX_BYTES) {
+    throw new HttpError(422, 'VALIDATION', `payload vượt quá ${COMMAND_PAYLOAD_MAX_BYTES} byte`, {
+      payload_bytes: payloadBytes,
+      max_bytes: COMMAND_PAYLOAD_MAX_BYTES,
+    });
   }
 
   const { db, rtdb } = getFirebase();

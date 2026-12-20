@@ -1,0 +1,31 @@
+{
+  "firestore": {
+    "rules": "firebase/firestore.rules",
+    "indexes": "firebase/firestore.indexes.json"
+  },
+  "database": {
+    "rules": "firebase/database.rules.json"
+  },
+  "emulators": {
+    "auth": {
+      "port": 9399
+    },
+    "firestore": {
+      "port": 8480
+    },
+    "database": {
+      "port": 9400
+    },
+    "ui": {
+      "enabled": false,
+      "port": 4950
+    },
+    "hub": {
+      "port": 4900
+    },
+    "logging": {
+      "port": 5000
+    },
+    "singleProjectMode": true
+  }
+}

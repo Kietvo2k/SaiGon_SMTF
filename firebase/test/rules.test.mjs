@@ -21,6 +21,7 @@ import {
   getDocs,
   query,
   where,
+  serverTimestamp,
 } from 'firebase/firestore';
 
 const RULES_PROJECT = process.env.SMTF_RULES_PROJECT || 'demo-smtf-rules';
@@ -208,8 +209,12 @@ test('công dân không đổi được status của vi phạm; chỉ trạm t�
     node_id: 'HX-01',
     camera_id: 'CAM-HX-001',
     created_at: '2026-12-19T05:00:00.000Z',
+    fine_vnd: 18000000,
+    points: 4,
   };
   await assertSucceeds(setDoc(doc(stationDb, 'violations', 'VIO-3'), newViolation));
+  const { fine_vnd: _fineVnd, points: _points, ...withoutAmounts } = newViolation;
+  await assertFails(setDoc(doc(stationDb, 'violations', 'VIO-3B'), { ...withoutAmounts, id: 'VIO-3B' }));
   await assertFails(setDoc(doc(stationDb, 'violations', 'VIO-4'), { ...newViolation, id: 'VIO-4', status: 'confirmed' }));
   await assertFails(setDoc(doc(citizenDb, 'violations', 'VIO-5'), { ...newViolation, id: 'VIO-5' }));
 });
@@ -331,7 +336,7 @@ test('events chỉ thêm, client thường chỉ đọc', async () => {
   await assertFails(updateDoc(doc(officerDb, 'events', '0001'), { type: 'sửa' }));
 
   const stationDb = station('station-3d').firestore();
-  await assertSucceeds(setDoc(doc(stationDb, 'events', '0002'), event));
+  await assertFails(setDoc(doc(stationDb, 'events', '0002'), event));
   await assertFails(updateDoc(doc(stationDb, 'events', '0001'), { type: 'sửa' }));
   await assertFails(deleteDoc(doc(stationDb, 'events', '0001')));
 
@@ -339,28 +344,43 @@ test('events chỉ thêm, client thường chỉ đọc', async () => {
   await assertFails(getDoc(doc(unauthedDb, 'events', '0001')));
 });
 
-test('sessions/{uid}: chủ phiên đọc/ghi được (kể cả anonymous), người khác không, có giới hạn kích thước', async () => {
+test('sessions/{uid}: chủ phiên đọc/ghi được (kể cả anonymous), người khác không, updatedAt == request.time và cách nhau 2 giây', async () => {
   const anonDb = anonymous('anon-1').firestore();
   const own = { status: 'running', steps: 10, runs: [{ n: 1, ok: true }] };
-  await assertSucceeds(setDoc(doc(anonDb, 'sessions', 'anon-1'), own));
-  await assertSucceeds(updateDoc(doc(anonDb, 'sessions', 'anon-1'), { steps: 11 }));
+  await assertSucceeds(setDoc(doc(anonDb, 'sessions', 'anon-1'), { ...own, updatedAt: serverTimestamp() }));
+  // Thiếu updatedAt hoặc dùng chuỗi thời gian client tự đặt đều bị rules chặn.
+  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-1'), own));
+  await assertFails(updateDoc(doc(anonDb, 'sessions', 'anon-1'), {
+    steps: 11, updatedAt: '2026-12-19T05:00:00.000Z',
+  }));
+  // Ghi ngay sau lần đầu (< 2 giây) bị chặn.
+  await assertFails(updateDoc(doc(anonDb, 'sessions', 'anon-1'), {
+    steps: 11, updatedAt: serverTimestamp(),
+  }));
+  await new Promise(resolveWait => setTimeout(resolveWait, 2200));
+  await assertSucceeds(updateDoc(doc(anonDb, 'sessions', 'anon-1'), {
+    steps: 11, updatedAt: serverTimestamp(),
+  }));
   await assertSucceeds(getDoc(doc(anonDb, 'sessions', 'anon-1')));
-  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-2'), own));
+  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-2'), { ...own, updatedAt: serverTimestamp() }));
   await assertFails(getDoc(doc(anonDb, 'sessions', 'anon-2')));
-  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-1'), { status: 'x', payload: 'a'.repeat(9000) }));
+  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-1'), {
+    status: 'x', payload: 'a'.repeat(9000), updatedAt: serverTimestamp(),
+  }));
 
   const tooManyKeys = Object.fromEntries(Array.from({ length: 33 }, (_, index) => [`k${index}`, index]));
-  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-1'), tooManyKeys));
+  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-1'), { ...tooManyKeys, updatedAt: serverTimestamp() }));
 
-  await assertSucceeds(setDoc(doc(anonDb, 'sessions', 'anon-1', 'runs', 'r1'), { n: 1 }));
-  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-2', 'runs', 'r1'), { n: 1 }));
+  await assertSucceeds(setDoc(doc(anonDb, 'sessions', 'anon-1', 'runs', 'r1'), { n: 1, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-2', 'runs', 'r1'), { n: 1, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(anonDb, 'sessions', 'anon-1', 'runs', 'r2'), { n: 2 }));
 
   const citizenDb = citizen('citizen1').firestore();
-  await assertSucceeds(setDoc(doc(citizenDb, 'sessions', 'citizen1'), own));
-  await assertFails(setDoc(doc(citizenDb, 'sessions', 'anon-1'), own));
+  await assertSucceeds(setDoc(doc(citizenDb, 'sessions', 'citizen1'), { ...own, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(citizenDb, 'sessions', 'anon-1'), { ...own, updatedAt: serverTimestamp() }));
 
   const unauthedDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(setDoc(doc(unauthedDb, 'sessions', 'anon-1'), own));
+  await assertFails(setDoc(doc(unauthedDb, 'sessions', 'anon-1'), { ...own, updatedAt: serverTimestamp() }));
 });
 
 test('dữ liệu catalog (junctions/cameras/meta) chỉ đọc', async () => {
@@ -433,7 +453,10 @@ test('RTDB commands/*: client không ghi được; trạm giữ lease chỉ cậ
   const now = Date.now();
   await seedDatabase({
     'station/lease': { holder: 'station-a', expires_at: now + 30000 },
-    'commands/CMD-001': { command_id: 'CMD-001', type: 'FORCE_GREEN', status: 'pending', reason_code: 'MANUAL' },
+    'commands/CMD-001': {
+      command_id: 'CMD-001', type: 'signal.phase', status: 'pending', reason_code: 'MANUAL',
+      created_at: new Date(now - 1000).toISOString(), expires_at: now + 30000,
+    },
   });
 
   const citizenDb = citizen('citizen1').database();
@@ -458,4 +481,19 @@ test('RTDB commands/*: client không ghi được; trạm giữ lease chỉ cậ
 
   const unauthedDb = testEnv.unauthenticatedContext().database();
   await assertFails(unauthedDb.ref('commands/CMD-001').get());
+});
+
+test('RTDB commands/*: trạm không ack được lệnh đã hết hạn expires_at', async () => {
+  const now = Date.now();
+  await seedDatabase({
+    'station/lease': { holder: 'station-a', expires_at: now + 30000 },
+    'commands/CMD-EXPIRED': {
+      command_id: 'CMD-EXPIRED', type: 'signal.phase', status: 'pending', reason_code: null,
+      created_at: new Date(now - 20_000).toISOString(), expires_at: now - 5_000,
+    },
+  });
+  const stationA = station('station-a').database();
+  await assertFails(stationA.ref('commands/CMD-EXPIRED/status').set('applied'));
+  await assertFails(stationA.ref('commands/CMD-EXPIRED/ack').set({ applied_at: now, by: 'station-a' }));
+  await assertFails(stationA.ref('commands/CMD-EXPIRED/status').set('rejected'));
 });

@@ -21,6 +21,7 @@ import {
   DEMO_COMPLAINTS,
   DEMO_EVENTS,
 } from './seed-data.mjs';
+import { normalizeViolationAmounts } from '../server/lib/amounts.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_CATALOG_DIR = join(ROOT, 'shared', 'catalog');
@@ -153,7 +154,7 @@ export function buildSeedData(catalog) {
     if (!scenario) throw new Error(`Vi phạm mẫu ${demo.id} dùng biển không có trong catalog scenarios: ${demo.plate}`);
     debugCheckVehicleClass(demo, scenario);
     const penalty = penaltyFor(catalog, demo.violation_code, demo.vehicle_class, demo.excess_kmh);
-    violationDocs.set(demo.id, stripUndefined({
+    const seededViolation = stripUndefined({
       id: demo.id,
       violation_code: demo.violation_code,
       status: demo.status,
@@ -173,9 +174,17 @@ export function buildSeedData(catalog) {
       camera_id: camera.camera_id,
       confidence: demo.confidence,
       penalty,
+      ...(demo.excess_kmh !== undefined ? { excess_kmh: demo.excess_kmh } : {}),
+      ...(demo.signal !== undefined ? { signal: demo.signal } : {}),
       created_at: demo.occurred_at,
       updated_at: demo.occurred_at,
-    }));
+    });
+    const amounts = normalizeViolationAmounts({
+      ...seededViolation,
+      ...(demo.excess_kmh !== undefined ? { excess_kmh: demo.excess_kmh } : {}),
+      ...(demo.signal !== undefined ? { signal: demo.signal } : {}),
+    });
+    violationDocs.set(demo.id, stripUndefined({ ...seededViolation, ...amounts }));
   }
 
   const paymentDocs = new Map();

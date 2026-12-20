@@ -1,0 +1,41 @@
+{
+  "task": "M1-HARDEN",
+  "role": "code",
+  "branch": "plan12/m1-harden",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-harden",
+  "baseSha": "50a6dbb095f2e476f1013f76d85cd190fabb1228",
+  "specVersion": "plan-2026-12",
+  "requirements": [
+    "M1-FUNCTIONS",
+    "M1-TRANSPORT"
+  ],
+  "writablePaths": [
+    "api/",
+    "server/",
+    "shared/transport/",
+    "firebase/firestore.rules",
+    "firebase/database.rules.json",
+    "firebase/firestore.indexes.json",
+    "firebase/test/",
+    "shared/test/transport-firebase.test.mjs",
+    "shared/test/transport-memory.test.mjs",
+    "shared/test/transport-quota.test.mjs",
+    "shared/test/transport-snapshot.test.mjs",
+    "shared/test/transport-index.test.mjs",
+    "tasks/M1-HARDEN/",
+    "firebase/seed.mjs",
+    "firebase.harden-test.json",
+    "package.json",
+    "shared/rules/lifecycle.ts",
+    "shared/rules/penalty.ts",
+    "shared/rules/plates.ts"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M1-HARDEN/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "Vi phạm chưa xác minh (penalty.verified=false) có fine_vnd=0, points=0 khi ghi; snapshot() với 1 hay 500 vi phạm có cùng số lượt đọc; hai thanh toán song song cho cùng vi phạm chỉ một cái thắng.",
+  "firstCheck": "npm run test:transport && npm run test:shared"
+}

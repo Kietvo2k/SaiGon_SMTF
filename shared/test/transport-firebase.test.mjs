@@ -143,6 +143,10 @@ function violationDoc(spec) {
   const policy = spec.excess_kmh !== undefined
     ? penaltyOf(spec.violation_code, spec.vehicle_class, spec.excess_kmh)
     : penaltyFor(spec.violation_code, spec.vehicle_class);
+  const verified = policy.verified === true;
+  const fineVnd = verified && typeof policy.vnd_min === 'number' ? Math.max(0, Math.trunc(policy.vnd_min)) : 0;
+  const points = verified && typeof policy.license_deduction_points === 'number'
+    ? Math.max(0, Math.trunc(policy.license_deduction_points)) : 0;
   return {
     id: spec.id,
     violation_code: spec.violation_code,
@@ -161,6 +165,8 @@ function violationDoc(spec) {
       source: policy.source,
       verified: policy.verified,
     },
+    fine_vnd: fineVnd,
+    points,
   };
 }
 
@@ -189,6 +195,13 @@ async function startStubServer() {
     if (req.method === 'GET' && req.url === '/media/sample/x.txt') {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('ảnh mẫu');
+      return;
+    }
+    const commandMatch = /^\/api\/commands\/([^/]+)$/.exec(req.url || '');
+    if (req.method === 'GET' && commandMatch) {
+      const snap = await adminRtdb.ref(`commands/${commandMatch[1]}`).once('value');
+      if (snap.exists()) json(200, snap.val());
+      else json(404, { error: { code: 'NOT_FOUND', message: 'Không có lệnh.' } });
       return;
     }
     if (req.method === 'POST' && req.url === '/api/commands') {
@@ -363,9 +376,52 @@ test('snapshot dùng truy vấn tổng hợp count()/sum() khớp shared/rules/c
   assert.equal(snap.station.status, 'stale');
   assert.equal(snap.station.id, 'station-1');
 
-  // 12 truy vấn tổng hợp + 1 truy vấn last_seq = 13 lượt đọc, không đọc từng tài liệu trong 29 vi phạm.
+  // 12 truy vấn tổng hợp (8 count + 4 sum) + 1 truy vấn last_seq = 13 lượt đọc,
+  // không đọc từng tài liệu vi phạm.
   const reads = transport.getMetrics().firestoreReads;
-  assert.ok(reads >= 14 && reads <= 24, `số lượt đọc snapshot phải là tổng hợp (30 vi phạm), đo được: ${reads}`);
+  assert.equal(reads, 13, `snapshot phải là 13 lượt đọc tổng hợp, đo được: ${reads}`);
+});
+
+test('snapshot: số lượt đọc không đổi khi có 1 hay 500 vi phạm', { skip: SKIP_REASON }, async () => {
+  await clearFirestore();
+  await clearRtdb();
+  const small = makeTransport({ credentials: OFFICER, storage: makeStorage() });
+  await adminDb.collection('violations').doc('V-SMALL-1').set(violationDoc({
+    id: 'V-SMALL-1', status: 'notified', violation_code: 'RED-LIGHT', vehicle_class: 'car',
+  }));
+  const snapSmall = await small.snapshot();
+  const readsSmall = small.getMetrics().firestoreReads;
+  assert.equal(readsSmall, 13, `1 vi phạm phải đọc 13 lượt, đo được ${readsSmall}`);
+  assert.equal(snapSmall.counters.due, 1);
+
+  await clearFirestore();
+  const statuses = VIOLATION_LIFECYCLE.states.map(state => state.id);
+  const docs = [];
+  for (let index = 0; index < 500; index += 1) {
+    const code = index % 2 === 0 ? 'RED-LIGHT' : 'WRONG-TURN';
+    const vehicleClass = index % 3 === 0 ? 'motorbike' : 'car';
+    const doc = violationDoc({
+      id: `V-MANY-${index + 1}`,
+      status: statuses[index % statuses.length],
+      violation_code: code,
+      vehicle_class: vehicleClass,
+    });
+    docs.push(doc);
+    if ((index + 1) % 100 === 0) {
+      const batch = adminDb.batch();
+      for (const item of docs.slice(index - 99, index + 1)) {
+        batch.set(adminDb.collection('violations').doc(item.id), item);
+      }
+      await batch.commit();
+    }
+  }
+  const large = makeTransport({ credentials: OFFICER, storage: makeStorage() });
+  const snapLarge = await large.snapshot();
+  const readsLarge = large.getMetrics().firestoreReads;
+  assert.equal(readsLarge, 13, `500 vi phạm phải đọc đúng 13 lượt như 1 vi phạm, đo được ${readsLarge}`);
+  assert.equal(readsLarge, readsSmall);
+  assert.deepEqual(snapLarge.counters, summarizeCounters(docs));
+  assert.ok(snapLarge.counters.totalAmount > 0 && snapLarge.counters.licensePointsUsed > 0);
 });
 
 test('subscribe nghe events theo seq, resync sau mất kết nối không mất và không lặp sự kiện', { skip: SKIP_REASON }, async () => {
@@ -605,6 +661,13 @@ test('sendCommand: ack applied/rejected, lỗi quyền trả ngay, không ack th
   assert.equal(expired.reason_code, COMMAND_EXPIRED_REASON);
   assert.ok(elapsed >= 9000 && elapsed <= 11000, `lệnh không ack phải expired 10 giây ±1 giây, đo được ${elapsed}ms`);
   assert.equal((await adminRtdb.ref(`commands/${expired.command_id}/status`).get()).val(), 'pending');
+  // Client tự đánh expired thì gọi GET /api/commands/:id để Function ghi expired trên RTDB.
+  await waitFor(
+    () => stub.requests.some(item => item.method === 'GET' && item.url === `/api/commands/${expired.command_id}`),
+    { timeoutMs: 2000, label: 'GET /api/commands/:id khi tự đánh expired' },
+  );
+  assert.ok(stub.requests.some(item => item.method === 'GET' && item.url === `/api/commands/${stale.command_id}`),
+    'lệnh quá hạn khi tab quay lại cũng gọi GET /api/commands/:id');
 
   // 6) request/readMedia cơ bản.
   const pong = await transport.request({ method: 'GET', path: '/api/v1/ping' });
@@ -638,7 +701,10 @@ test('phiên public dùng Anonymous Auth, ghi sessions/{uid} và giới hạn l�
   assert.equal(saved.exists, true);
   assert.equal(saved.data().payload, 'xin chào phiên public');
   assert.equal(saved.data().writes, 1);
+  // Rules bắt updatedAt == request.time và mỗi lần ghi cách nhau tối thiểu 2 giây.
+  await wait(2150);
   await session.write({ payload: 'bước 2', status: 'viewing' });
+  await wait(2150);
   await session.write({ payload: 'bước 3', status: 'viewing' });
   await assert.rejects(
     () => session.write({ payload: 'bước 4', status: 'viewing' }),
@@ -694,4 +760,25 @@ test('nguồn reset: bỏ seq cũ và đồng bộ lại bằng snapshot', { ski
   await waitFor(() => seen.includes(2), { label: 'nhận sự kiện sau reset' });
   assert.deepEqual(seen, [2]);
   stop();
+});
+
+test('subscribe mặc định bắt đầu từ seq cuối khi không có sinceSeq lẫn mốc lưu', { skip: SKIP_REASON }, async () => {
+  await clearFirestore();
+  await clearRtdb();
+  await seedEvent(1, 'violation.notified', { id: 'OLD-1' });
+  await seedEvent(2, 'violation.notified', { id: 'OLD-2' });
+  await seedEvent(3, 'violation.notified', { id: 'OLD-3' });
+  const storage = makeStorage();
+  const transport = makeTransport({ credentials: OFFICER, storage, storageKey: 'smtf:test:default-start' });
+  const seen = [];
+  const stop = transport.subscribe(message => seen.push(message.seq));
+  await wait(400);
+  assert.deepEqual(seen, [], 'không đọc lại lịch sử 1..3 khi chưa có sinceSeq/mốc lưu');
+  // Một truy vấn limit(1) giảm dần lấy seq cuối + một lượt đọc khởi tạo listener (không đọc lịch sử 1..3).
+  assert.equal(transport.getMetrics().firestoreReads, 2, 'chỉ một truy vấn limit(1) giảm dần để lấy seq cuối');
+  await seedEvent(4, 'violation.appealed', { id: 'NEW-4' });
+  await waitFor(() => seen.includes(4), { label: 'nhận sự kiện mới sau seq cuối' });
+  assert.deepEqual(seen, [4]);
+  stop();
+  transport.dispose();
 });

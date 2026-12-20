@@ -61,12 +61,15 @@ service cloud.firestore {
           'id', 'violation_code', 'status', 'plate', 'plate_format', 'vehicle_class',
           'vehicle_color', 'vehicle_id', 'cycle_id', 'owner_name', 'owner_phone',
           'is_scenario_plate', 'occurred_at', 'node_id', 'node_osm_id', 'node_label',
-          'camera_id', 'confidence', 'penalty', 'sim', 'created_at', 'updated_at'
+          'camera_id', 'confidence', 'penalty', 'sim', 'created_at', 'updated_at',
+          'fine_vnd', 'points', 'excess_kmh', 'signal'
         ])
         && d.keys().hasAll([
           'id', 'violation_code', 'status', 'plate', 'vehicle_class',
-          'occurred_at', 'node_id', 'camera_id', 'created_at'
+          'occurred_at', 'node_id', 'camera_id', 'created_at', 'fine_vnd', 'points'
         ])
+        && d.fine_vnd is number && d.fine_vnd >= 0
+        && d.points is number && d.points >= 0
         && d.status == 'needs_review'
         && smallString(d.id, 80)
         && smallString(d.plate, 24)
@@ -166,12 +169,11 @@ service cloud.firestore {
     }
 
     // ---------- events ----------
-    // Chỉ thêm, không sửa/xoá: Function ghi qua Admin SDK; trạm được thêm sự kiện mới.
-    // Client chỉ đọc. Sửa/xoá bị chặn với mọi client.
+    // Một nguồn seq duy nhất: chỉ Function (Admin SDK, qua POST /api/station/events) cấp seq
+    // và ghi events; không client nào tạo/sửa/xoá được, chỉ đọc.
     match /events/{seq} {
       allow read: if signedIn();
-      allow create: if hasRole('station') && validEventCreate(request.resource.data);
-      allow update, delete: if false;
+      allow create, update, delete: if false;
     }
 
     // ---------- sessions/{uid} ----------
@@ -179,11 +181,16 @@ service cloud.firestore {
     // có giới hạn số trường và kích thước giá trị.
     match /sessions/{uid} {
       allow read, delete: if signedIn() && request.auth.uid == uid;
+      // Bắt updatedAt == request.time (dùng serverTimestamp) và mỗi lần ghi cách nhau ≥ 2 giây.
       allow create: if signedIn()
         && request.auth.uid == uid
+        && request.resource.data.updatedAt == request.time
         && sessionWithinLimits(request.resource.data);
       allow update: if signedIn()
         && request.auth.uid == uid
+        && resource.data.updatedAt is timestamp
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedAt >= resource.data.updatedAt + duration.value(2, 's')
         && sessionWithinLimits(request.resource.data);
     }
 
@@ -191,9 +198,13 @@ service cloud.firestore {
       allow read, delete: if signedIn() && request.auth.uid == uid;
       allow create: if signedIn()
         && request.auth.uid == uid
+        && request.resource.data.updatedAt == request.time
         && sessionWithinLimits(request.resource.data);
       allow update: if signedIn()
         && request.auth.uid == uid
+        && resource.data.updatedAt is timestamp
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedAt >= resource.data.updatedAt + duration.value(2, 's')
         && sessionWithinLimits(request.resource.data);
     }
 

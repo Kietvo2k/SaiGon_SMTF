@@ -108,6 +108,19 @@ test('seed hai lần cho kết quả giống nhau, nạp đủ catalog và dữ 
   assert.equal(redLight.penalty.vnd_min, penalties.rules['RED-LIGHT'].car.vnd_min);
   assert.equal(redLight.node_id, 'HX-01');
   assert.equal(firstSnap.violations['VIO-SEED-003'].penalty.vnd_min, penalties.rules.SPEED.car.tiers[1].vnd_min);
+  // Mọi vi phạm seed lưu sẵn fine_vnd/points đã chuẩn hoá bằng shared/rules (chưa xác minh thì 0).
+  for (const violation of Object.values(firstSnap.violations)) {
+    assert.equal(typeof violation.fine_vnd, 'number', `${violation.id} thiếu fine_vnd`);
+    assert.equal(typeof violation.points, 'number', `${violation.id} thiếu points`);
+    assert.ok(violation.fine_vnd >= 0 && violation.points >= 0);
+  }
+  assert.equal(redLight.fine_vnd, penalties.rules['RED-LIGHT'].car.vnd_min);
+  assert.equal(redLight.points, penalties.rules['RED-LIGHT'].car.license_deduction_points);
+  assert.equal(firstSnap.violations['VIO-SEED-003'].fine_vnd, penalties.rules.SPEED.car.tiers[1].vnd_min);
+  assert.equal(firstSnap.violations['VIO-SEED-003'].points, penalties.rules.SPEED.car.tiers[1].license_deduction_points);
+  // PARK motorbike chưa xác minh trong catalog: tiền và điểm lưu sẵn đều 0.
+  assert.equal(firstSnap.violations['VIO-SEED-005'].fine_vnd, 0);
+  assert.equal(firstSnap.violations['VIO-SEED-005'].points, 0);
 
   // Biên lai khớp mức phạt của vi phạm đã nộp.
   assert.equal(firstSnap.payments['PAY-SEED-001'].violation_id, 'VIO-SEED-005');

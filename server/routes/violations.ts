@@ -1,10 +1,14 @@
-// POST /api/violations/:id/transition — chuyển trạng thái theo vòng đời (M1-FUNCTIONS).
+// POST /api/violations/:id/transition — chuyển trạng thái theo vòng đời (M1-FUNCTIONS, M1-HARDEN).
 // Luật cạnh/vai trò/hiệu ứng lấy nguyên từ shared/rules (không viết lại).
+// appealed → upheld/cancelled chỉ đi qua /api/complaints/:id/resolve; vào appealed thì tạo/giữ
+// một complaint đang mở trong cùng transaction.
 import { applyTransition, TransitionError } from '../../shared/rules/index.ts';
 import type { ViolationRecord } from '../../shared/rules/index.ts';
+import { normalizeViolationAmounts } from '../lib/amounts.ts';
 import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, readJson, requireString, stripUndefined } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
+import { addFirestoreReads, addFirestoreWrites } from '../lib/metrics.ts';
 import { prepareEventCounter, readNextEventSeq, writeEventInTransaction } from '../lib/events.ts';
 
 function mapTransitionError(error: TransitionError): HttpError {
@@ -28,6 +32,12 @@ export async function transitionViolation(request: Request, id: string): Promise
       reason_code: 'PAYMENT_ENDPOINT_REQUIRED',
     });
   }
+  // Kết quả khiếu nại chỉ qua endpoint resolve (kèm complaint + lý do bắt buộc).
+  if (to === 'upheld' || to === 'cancelled') {
+    throw new HttpError(409, 'CONFLICT', 'Dùng POST /api/complaints/:id/resolve để xử lý kháng cáo', {
+      reason_code: 'COMPLAINT_ENDPOINT_REQUIRED',
+    });
+  }
 
   const { db } = getFirebase();
   const prepared = await prepareEventCounter(db);
@@ -36,11 +46,13 @@ export async function transitionViolation(request: Request, id: string): Promise
   const result = await db.runTransaction(async tx => {
     const violationRef = db.collection('violations').doc(id);
     const violationSnap = await tx.get(violationRef);
+    addFirestoreReads(1);
     if (!violationSnap.exists) throw new HttpError(404, 'NOT_FOUND', 'Không có vi phạm');
     const violation = { ...violationSnap.data(), id, status: String(violationSnap.get('status') ?? '') } as ViolationRecord;
 
     if (actor.role === 'citizen') {
       const profileSnap = await tx.get(db.collection('profiles').doc(actor.uid));
+      addFirestoreReads(1);
       const plates = profileSnap.exists && Array.isArray(profileSnap.get('linkedPlates'))
         ? profileSnap.get('linkedPlates') as unknown[] : [];
       if (!plates.includes(violation.plate)) {
@@ -48,6 +60,20 @@ export async function transitionViolation(request: Request, id: string): Promise
       }
     }
 
+    let complaintId: string | null = null;
+    let createComplaint = false;
+    if (to === 'appealed') {
+      const openComplaints = await tx.get(
+        db.collection('complaints').where('violation_id', '==', id).where('status', '==', 'open'),
+      );
+      addFirestoreReads(1 + openComplaints.docs.length);
+      if (!openComplaints.empty) {
+        complaintId = openComplaints.docs[0].id;
+      } else {
+        complaintId = `CMP-${id}`.slice(0, 80);
+        createComplaint = true;
+      }
+    }
     const seq = await readNextEventSeq(tx, prepared);
     let applied;
     try {
@@ -58,12 +84,32 @@ export async function transitionViolation(request: Request, id: string): Promise
     }
     const next = applied.record;
     const review = stripUndefined({ ...(next.review || {}), ...(note ? { note } : {}) });
+    const amounts = normalizeViolationAmounts(violation);
     tx.update(violationRef, {
       status: next.status,
       points_deducted: next.points_deducted ?? 0,
+      fine_vnd: amounts.fine_vnd,
+      points: amounts.points,
       updated_at: now,
       review,
     });
+    addFirestoreWrites(1);
+
+    if (createComplaint && complaintId) {
+      const complaintRef = db.collection('complaints').doc(complaintId);
+      tx.set(complaintRef, stripUndefined({
+        id: complaintId,
+        violation_id: id,
+        user_id: actor.uid,
+        kind: 'other',
+        message: note || 'Kháng cáo vi phạm',
+        status: 'open',
+        created_at: now,
+        updated_at: now,
+      }));
+      addFirestoreWrites(1);
+    }
+
     writeEventInTransaction(tx, prepared, seq, {
       type: `violation.${to}`,
       at: now,
@@ -76,6 +122,7 @@ export async function transitionViolation(request: Request, id: string): Promise
         to,
         effects: applied.effects,
         ...(note ? { note } : {}),
+        ...(complaintId ? { complaint_id: complaintId } : {}),
       }),
     }, now);
     return {
@@ -86,6 +133,7 @@ export async function transitionViolation(request: Request, id: string): Promise
       effects: applied.effects,
       review,
       seq,
+      ...(complaintId ? { complaint_id: complaintId } : {}),
     };
   });
 

@@ -1,15 +1,56 @@
-// Đăng ký và duyệt cán bộ (M1-FUNCTIONS, PLAN §2, CONTRACT §2).
-// Chỉ admin được duyệt và đặt custom claim `role`; form không bao giờ nâng quyền.
+// Đăng ký và duyệt cán bộ (M1-FUNCTIONS, M1-HARDEN; PLAN §2, CONTRACT §2).
+// - Token ẩn danh không được đăng ký; mỗi uid đăng ký tối đa 1 lần/10 phút.
+// - Chỉ admin được duyệt; custom claim `role` đặt SAU khi transaction commit, có thử lại.
+// - Form không bao giờ nâng quyền.
+import type { Auth } from 'firebase-admin/auth';
 import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, optionalString, readJson, requireString, stripUndefined } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
+import { addFirestoreReads, addFirestoreWrites } from '../lib/metrics.ts';
 import { prepareEventCounter, readNextEventSeq, writeEventInTransaction } from '../lib/events.ts';
 
 const GRANTABLE_ROLES = ['officer', 'commander'] as const;
 const STAFF_ROLES = ['officer', 'commander', 'admin'];
+export const REGISTER_COOLDOWN_MS = 10 * 60 * 1000;
+
+function stampMillis(value: unknown): number {
+  if (typeof value === 'string') {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : NaN;
+  }
+  if (value && typeof value === 'object' && typeof (value as { toMillis?: unknown }).toMillis === 'function') {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return NaN;
+}
+
+async function setClaimWithRetry(
+  auth: Auth,
+  uid: string,
+  claims: Record<string, unknown>,
+  attempts = 3,
+): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await auth.setCustomUserClaims(uid, claims);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) await new Promise(resolve => setTimeout(resolve, 50 * attempt));
+    }
+  }
+  throw lastError;
+}
 
 export async function registerOfficer(request: Request): Promise<Response> {
   const actor = await requireActor(request);
+  if (actor.anonymous) {
+    throw new HttpError(403, 'FORBIDDEN', 'Tài khoản ẩn danh không được đăng ký cán bộ', {
+      reason_code: 'ANONYMOUS_FORBIDDEN',
+    });
+  }
   if (STAFF_ROLES.includes(actor.role)) {
     throw new HttpError(409, 'CONFLICT', 'Tài khoản đã có vai trò cán bộ; không đăng ký lại qua form');
   }
@@ -21,13 +62,23 @@ export async function registerOfficer(request: Request): Promise<Response> {
 
   const { db } = getFirebase();
   const prepared = await prepareEventCounter(db);
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
 
   const result = await db.runTransaction(async tx => {
     const ref = db.collection('officers').doc(actor.uid);
     const snap = await tx.get(ref);
+    addFirestoreReads(1);
     if (snap.exists && snap.get('status') === 'approved') {
       throw new HttpError(409, 'CONFLICT', 'Hồ sơ cán bộ đã được duyệt');
+    }
+    if (snap.exists) {
+      const lastMs = stampMillis(snap.get('updatedAt') ?? snap.get('createdAt'));
+      if (Number.isFinite(lastMs) && nowMs - lastMs < REGISTER_COOLDOWN_MS) {
+        throw new HttpError(429, 'RATE_LIMITED', 'Mỗi tài khoản chỉ đăng ký cán bộ tối đa một lần mỗi 10 phút', {
+          retry_after_ms: Math.max(0, REGISTER_COOLDOWN_MS - (nowMs - lastMs)),
+        });
+      }
     }
     const seq = await readNextEventSeq(tx, prepared);
     const createdAt = snap.exists && typeof snap.get('createdAt') === 'string' ? snap.get('createdAt') : now;
@@ -42,6 +93,7 @@ export async function registerOfficer(request: Request): Promise<Response> {
       updatedAt: now,
     });
     tx.set(ref, record);
+    addFirestoreWrites(1);
     writeEventInTransaction(tx, prepared, seq, {
       type: 'officer.registered',
       at: now,
@@ -68,6 +120,7 @@ export async function approveOfficer(request: Request, uid: string): Promise<Res
   const { db, auth } = getFirebase();
   const ref = db.collection('officers').doc(uid);
   const current = await ref.get();
+  addFirestoreReads(1);
   if (!current.exists) throw new HttpError(404, 'NOT_FOUND', 'Không có hồ sơ cán bộ');
   if (current.get('status') !== 'pending') {
     throw new HttpError(409, 'CONFLICT', `Hồ sơ cán bộ đang ở trạng thái ${String(current.get('status'))}`);
@@ -81,12 +134,12 @@ export async function approveOfficer(request: Request, uid: string): Promise<Res
   } catch {
     throw new HttpError(404, 'NOT_FOUND', 'Không có tài khoản Firebase Auth cho hồ sơ này');
   }
-  await auth.setCustomUserClaims(uid, { ...(user.customClaims || {}), role });
 
   const prepared = await prepareEventCounter(db);
   const now = new Date().toISOString();
   const result = await db.runTransaction(async tx => {
     const snap = await tx.get(ref);
+    addFirestoreReads(1);
     if (!snap.exists) throw new HttpError(404, 'NOT_FOUND', 'Không có hồ sơ cán bộ');
     if (snap.get('status') !== 'pending') {
       throw new HttpError(409, 'CONFLICT', 'Hồ sơ cán bộ đã được xử lý');
@@ -99,6 +152,7 @@ export async function approveOfficer(request: Request, uid: string): Promise<Res
       approved_at: now,
       updatedAt: now,
     });
+    addFirestoreWrites(1);
     writeEventInTransaction(tx, prepared, seq, {
       type: 'officer.approved',
       at: now,
@@ -110,6 +164,26 @@ export async function approveOfficer(request: Request, uid: string): Promise<Res
     }, now);
     return { ok: true, uid, role, status: 'approved', approved_by: actor.uid, approved_at: now, seq };
   });
+
+  // Chỉ đặt custom claim sau khi hồ sơ đã commit; lỗi Auth thì thử lại (tối đa 3 lần).
+  try {
+    await setClaimWithRetry(auth, uid, { ...(user.customClaims || {}), role });
+  } catch (error) {
+    console.error('Không đặt được custom claim sau khi duyệt cán bộ:', error);
+    // Trả hồ sơ về pending để admin thử duyệt lại thay vì kẹt ở approved thiếu claim.
+    try {
+      await ref.update({ status: 'pending', updatedAt: new Date().toISOString() });
+      addFirestoreWrites(1);
+    } catch (revertError) {
+      console.error('Không trả được hồ sơ cán bộ về pending:', revertError);
+    }
+    throw new HttpError(
+      503,
+      'SERVICE_UNAVAILABLE',
+      'Chưa đặt được custom claim sau khi duyệt; hồ sơ đã trả về pending để thử lại',
+      { uid, role },
+    );
+  }
 
   return json(200, result);
 }

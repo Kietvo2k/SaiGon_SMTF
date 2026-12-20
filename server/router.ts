@@ -7,6 +7,7 @@ import { resolveComplaint } from './routes/complaints.ts';
 import { approveOfficer, registerOfficer } from './routes/officers.ts';
 import { createCommand, getCommand } from './routes/commands.ts';
 import { cleanupSessions } from './routes/cron.ts';
+import { postStationEvents } from './routes/station.ts';
 
 function routePath(pathname: string): string {
   let path = pathname.replace(/\/+$/, '');
@@ -52,6 +53,8 @@ export async function route(request: Request): Promise<Response> {
 
   match = /^\/officers\/([^/]+)\/approve$/.exec(path);
   if (match) return method === 'POST' ? approveOfficer(request, param(match[1])) : methodNotAllowed();
+
+  if (path === '/station/events') return method === 'POST' ? postStationEvents(request) : methodNotAllowed();
 
   if (path === '/commands') return method === 'POST' ? createCommand(request) : methodNotAllowed();
 

@@ -1,11 +1,13 @@
-// POST /api/complaints/:id/resolve — cán bộ xử lý khiếu nại (M1-FUNCTIONS).
+// POST /api/complaints/:id/resolve — cán bộ xử lý khiếu nại (M1-FUNCTIONS, M1-HARDEN).
 // confirm: giữ vi phạm (appealed → upheld, khiếu nại rejected);
 // dismiss: gỡ vi phạm (appealed → cancelled, hoàn điểm theo shared/rules, khiếu nại resolved).
 import { applyTransition, TransitionError } from '../../shared/rules/index.ts';
 import type { ViolationRecord } from '../../shared/rules/index.ts';
+import { normalizeViolationAmounts } from '../lib/amounts.ts';
 import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, readJson, requireString, stripUndefined } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
+import { addFirestoreReads, addFirestoreWrites } from '../lib/metrics.ts';
 import { prepareEventCounter, readNextEventSeq, writeEventInTransaction } from '../lib/events.ts';
 
 export async function resolveComplaint(request: Request, id: string): Promise<Response> {
@@ -26,6 +28,7 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
   const result = await db.runTransaction(async tx => {
     const complaintRef = db.collection('complaints').doc(id);
     const complaintSnap = await tx.get(complaintRef);
+    addFirestoreReads(1);
     if (!complaintSnap.exists) throw new HttpError(404, 'NOT_FOUND', 'Không có khiếu nại');
     const complaint = complaintSnap.data() as Record<string, unknown>;
     if (complaint.status !== 'open') {
@@ -36,6 +39,7 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
 
     const violationRef = db.collection('violations').doc(violationId);
     const violationSnap = await tx.get(violationRef);
+    addFirestoreReads(1);
     if (!violationSnap.exists) throw new HttpError(404, 'NOT_FOUND', 'Không có vi phạm của khiếu nại');
     const violation = { ...violationSnap.data(), id: violationId, status: String(violationSnap.get('status') ?? '') } as ViolationRecord;
 
@@ -52,12 +56,16 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
     }
     const next = applied.record;
     const review = stripUndefined({ ...(next.review || {}), note });
+    const amounts = normalizeViolationAmounts(violation);
     tx.update(violationRef, {
       status: next.status,
       points_deducted: next.points_deducted ?? 0,
+      fine_vnd: amounts.fine_vnd,
+      points: amounts.points,
       updated_at: now,
       review,
     });
+    addFirestoreWrites(1);
     tx.update(complaintRef, stripUndefined({
       status: complaintStatus,
       resolution: note,
@@ -65,6 +73,7 @@ export async function resolveComplaint(request: Request, id: string): Promise<Re
       resolved_by: actor.uid,
       updated_at: now,
     }));
+    addFirestoreWrites(1);
     writeEventInTransaction(tx, prepared, seq, {
       type: 'complaint.resolved',
       at: now,

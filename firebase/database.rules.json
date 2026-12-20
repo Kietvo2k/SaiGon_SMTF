@@ -13,10 +13,10 @@
       ".write": false,
       "$commandId": {
         "status": {
-          ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now && data.exists() && newData.exists() && (newData.val() === 'applied' || newData.val() === 'rejected')"
+          ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now && root.child('commands').child($commandId).exists() && root.child('commands').child($commandId).child('expires_at').isNumber() && root.child('commands').child($commandId).child('expires_at').val() > now && data.exists() && newData.exists() && (newData.val() === 'applied' || newData.val() === 'rejected')"
         },
         "ack": {
-          ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now && root.child('commands').child($commandId).exists() && newData.exists()"
+          ".write": "auth != null && root.child('station/lease/holder').val() === auth.uid && root.child('station/lease/expires_at').isNumber() && root.child('station/lease/expires_at').val() > now && root.child('commands').child($commandId).exists() && root.child('commands').child($commandId).child('expires_at').isNumber() && root.child('commands').child($commandId).child('expires_at').val() > now && newData.exists()"
         }
       }
     },
