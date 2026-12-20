@@ -25,6 +25,11 @@ Chi tiết và các lát thực hiện nằm trong [kế hoạch 12/2026](PLAN-2
 - Cổng Firestore emulator là 8180, không phải 8080. Máy dev có service hệ thống chiếm 8080 và agent không được dừng service đó. Đặc tả DOCKER-01 đổi theo repo.
 - Docker là lớp bọc tuỳ chọn, đặt ở `docker/dev.Dockerfile` cùng `compose.yaml`, không có `Dockerfile` ở gốc.
 
+### Bổ sung ngày 20/12/2026 (M4-AI-CODE)
+
+- Mô hình YOLO do Nhóm B train và thả vào khe `models/<tên>/`. Nhóm A không tải YOLOX về.
+- Trong lúc chờ, nhận diện vật thể trên web 3D dùng bản code (perception mô phỏng đọc xe, biển số và vị trí từ cảnh). Bản này là mặc định và chạy không cần mô hình. Mô hình ONNX là tuỳ chọn khi Nhóm B thả vào khe.
+
 ## Quyết định ngày 18/11/2026 cho public v1
 
 - Ba trải nghiệm đi từ một landing page trên Vercel. Cloudflare Pages Free phục vụ dữ liệu tĩnh. Toàn bộ luồng demo công khai chạy trong trình duyệt bằng dữ liệu mẫu riêng mỗi hồ sơ. Docker dành cho chạy cục bộ khi cần.

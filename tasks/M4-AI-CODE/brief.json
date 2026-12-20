@@ -1,0 +1,25 @@
+{
+  "task": "M4-AI-CODE",
+  "role": "hardtest",
+  "branch": "plan12/m4-ai-code",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m4-ai-code",
+  "baseSha": "6d4122842f06f4bfffaf420c6f87620bd9823eac",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M4-MODEL-SLOT"],
+  "writablePaths": [
+    "docs/agent/DECISIONS.md",
+    "docs/agent/PUBLIC-DEMO-SPEC.md",
+    "docs/INTEGRATION.md",
+    "models/README.md",
+    "scripts/hardtest/release/AI-01.test.mjs",
+    "tasks/M4-AI-CODE/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M4-AI-CODE/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "Khe models/ không có model.onnx: phần mô hình của AI-01 là BLOCKED (lý do chờ mô hình Nhóm B), không FAIL; manifest sai SHA-256 vẫn đỏ ở ca META.",
+  "firstCheck": "node --test scripts/hardtest/release/AI-01.test.mjs"
+}
