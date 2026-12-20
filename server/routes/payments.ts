@@ -1,15 +1,18 @@
-// POST /api/payments — ghi nhận nộp phạt mẫu (M1-FUNCTIONS, PLAN §4.1).
-// Chỉ khi notified; chuyển paid, tạo payments/{id} và events/{seq} trong cùng transaction.
+// POST /api/payments — ghi nhận nộp phạt mẫu (M1-FUNCTIONS, M1-HARDEN; PLAN §4.1).
+// Chỉ khi notified và fine_vnd > 0; chuyển paid, tạo payments/{uid}_{transaction_id} và events/{seq}
+// trong cùng transaction. Hai lần nộp song song cho một vi phạm chỉ một lần thành công.
 import { randomUUID } from 'node:crypto';
 import { applyTransition, canPay, fineAmountOf, TransitionError } from '../../shared/rules/index.ts';
 import type { ViolationRecord } from '../../shared/rules/index.ts';
 import { TREASURY_ACCOUNT } from '../../shared/gen/catalog.ts';
+import { normalizeViolationAmounts } from '../lib/amounts.ts';
 import { requireActor } from '../lib/auth.ts';
 import { HttpError, json, optionalString, readJson, requireString, stripUndefined } from '../lib/http.ts';
 import { getFirebase } from '../lib/firebase.ts';
+import { addFirestoreReads, addFirestoreWrites } from '../lib/metrics.ts';
 import { prepareEventCounter, readNextEventSeq, writeEventInTransaction } from '../lib/events.ts';
 
-const PAYMENT_ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
+const TRANSACTION_ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
 
 export async function createPayment(request: Request): Promise<Response> {
   const actor = await requireActor(request, ['citizen']);
@@ -21,12 +24,14 @@ export async function createPayment(request: Request): Promise<Response> {
   const method = optionalString(body.method, 'method', { max: 32, pattern: /^[A-Za-z0-9_-]+$/ }) || 'vietqr';
   const rawTransaction = body.transaction_id ?? body.transactionId ?? body.payment_id ?? body.paymentId
     ?? request.headers.get('idempotency-key');
-  let paymentId: string;
+  let transactionId: string;
   if (rawTransaction !== undefined && rawTransaction !== null && String(rawTransaction).trim() !== '') {
-    paymentId = requireString(rawTransaction, 'transaction_id', { max: 80, pattern: PAYMENT_ID_PATTERN });
+    transactionId = requireString(rawTransaction, 'transaction_id', { max: 80, pattern: TRANSACTION_ID_PATTERN });
   } else {
-    paymentId = `PAY-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+    transactionId = `PAY-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
   }
+  // Mã tài liệu cố định theo (uid, transaction_id): một giao dịch chỉ tạo một biên lai.
+  const paymentDocId = `${actor.uid}_${transactionId}`;
 
   const { db } = getFirebase();
   const prepared = await prepareEventCounter(db);
@@ -35,11 +40,14 @@ export async function createPayment(request: Request): Promise<Response> {
   const result = await db.runTransaction(async tx => {
     const violationRef = db.collection('violations').doc(violationId);
     const profileRef = db.collection('profiles').doc(actor.uid);
-    const paymentRef = db.collection('payments').doc(paymentId);
+    const paymentRef = db.collection('payments').doc(paymentDocId);
 
     const violationSnap = await tx.get(violationRef);
+    addFirestoreReads(1);
     const profileSnap = await tx.get(profileRef);
+    addFirestoreReads(1);
     const paymentSnap = await tx.get(paymentRef);
+    addFirestoreReads(1);
 
     if (!violationSnap.exists) throw new HttpError(404, 'NOT_FOUND', 'Không có vi phạm');
     const violation = { ...violationSnap.data(), id: violationId, status: String(violationSnap.get('status') ?? '') } as ViolationRecord;
@@ -49,7 +57,7 @@ export async function createPayment(request: Request): Promise<Response> {
       throw new HttpError(403, 'FORBIDDEN', 'Không có quyền nộp phạt cho vi phạm này');
     }
 
-    // Dedup theo định danh giao dịch: gửi lại cùng mã cho cùng hồ sơ trả kết quả đã lưu.
+    // Dedup theo (uid, mã giao dịch): gửi lại cùng mã cho cùng vi phạm trả kết quả đã lưu.
     if (paymentSnap.exists) {
       const existing = paymentSnap.data() as Record<string, unknown>;
       if (existing.violation_id === violationId && existing.user_id === actor.uid) {
@@ -61,6 +69,14 @@ export async function createPayment(request: Request): Promise<Response> {
         };
       }
       throw new HttpError(409, 'CONFLICT', 'Mã giao dịch đã dùng cho hồ sơ khác');
+    }
+
+    const amount = fineAmountOf(violation);
+    if (!(amount > 0)) {
+      throw new HttpError(422, 'VALIDATION', 'Vi phạm chưa có mức phạt đã xác minh (fine_vnd bằng 0)', {
+        reason_code: 'FINE_ZERO',
+        fine_vnd: amount,
+      });
     }
 
     if (!canPay(violation, 'citizen')) {
@@ -78,9 +94,10 @@ export async function createPayment(request: Request): Promise<Response> {
     }
 
     const seq = await readNextEventSeq(tx, prepared);
-    const amount = fineAmountOf(violation);
+    const amounts = normalizeViolationAmounts(violation);
     const payment = stripUndefined({
-      id: paymentId,
+      id: paymentDocId,
+      transaction_id: transactionId,
       violation_id: violationId,
       user_id: actor.uid,
       amount_vnd: amount,
@@ -94,18 +111,22 @@ export async function createPayment(request: Request): Promise<Response> {
     tx.update(violationRef, {
       status: 'paid',
       points_deducted: applied.record.points_deducted ?? 0,
+      fine_vnd: amounts.fine_vnd,
+      points: amounts.points,
       updated_at: now,
       review: applied.record.review,
     });
+    addFirestoreWrites(1);
     tx.create(paymentRef, payment);
+    addFirestoreWrites(1);
     writeEventInTransaction(tx, prepared, seq, {
       type: 'payment.received',
       at: now,
       actor: actor.uid,
       role: 'citizen',
       target_type: 'payment',
-      target_id: paymentId,
-      payload: { violation_id: violationId, amount_vnd: amount },
+      target_id: paymentDocId,
+      payload: { violation_id: violationId, amount_vnd: amount, transaction_id: transactionId },
     }, now);
     return {
       deduplicated: false,
@@ -117,7 +138,8 @@ export async function createPayment(request: Request): Promise<Response> {
   });
 
   return json(200, {
-    id: paymentId,
+    id: paymentDocId,
+    transaction_id: transactionId,
     violation_id: violationId,
     status: result.violation.status,
     payment: result.payment,

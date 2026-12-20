@@ -58,8 +58,10 @@ function pad(value: number, width: number): string {
   return String(value).padStart(width, '0');
 }
 
+type PlateOwnersOrSaltInputValueForTSAnyPadXYZ = any;
+
 function normalizeOptions(
-  ownersOrSalt: number | readonly string[] | PlateOptions,
+  ownersOrSalt: PlateOwnersOrSaltInputValueForTSAnyPadXYZ,
   saltOrOwners: number | readonly string[],
 ): Required<Pick<PlateOptions, 'owners' | 'salt' | 'seed' | 'scenarios'>> {
   if (Array.isArray(ownersOrSalt)) {

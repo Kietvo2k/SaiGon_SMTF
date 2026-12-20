@@ -21,7 +21,7 @@ export interface PenaltyTierResult extends PenaltyPolicyResult {
   exclusive: boolean;
 }
 
-interface PenaltyTieredRule {
+interface PenaltyTieredRule extends PenaltyPolicyResult {
   tiers: PenaltyTierResult[];
 }
 
