@@ -223,7 +223,14 @@ async function runAll() {
     cwd: ROOT,
     env: {
       ...process.env,
-      VITE_API_BASE: `http://${browserHost}:${apiPort}/api/v1`,
+      // Web gọi /api/... cùng origin; Vite proxy sang API dev. Nối Firebase Emulator theo cổng của firebase.json.
+      VITE_API_BASE: '',
+      VITE_API_PROXY: `http://${browserHost}:${apiPort}`,
+      VITE_USE_EMULATOR: '1',
+      VITE_EMULATOR_HOST: browserHost,
+      VITE_EMULATOR_AUTH_PORT: String(ports.auth),
+      VITE_EMULATOR_FIRESTORE_PORT: String(ports.firestore),
+      VITE_EMULATOR_DATABASE_PORT: String(ports.database),
       VITE_PORT: String(vitePort),
     },
     stdio: 'inherit',
