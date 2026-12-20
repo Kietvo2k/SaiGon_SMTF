@@ -256,7 +256,7 @@ export function ControlsPanel({
               </div>
             )}
             <div className="rounded-lg border">
-              <Table>
+              <Table className="stack-table">
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t('officer.controls.col.node')}</TableHead>
@@ -277,9 +277,9 @@ export function ControlsPanel({
                           <span className="block">{displayNodeLabel(signal.label) || signal.node_id}</span>
                           <span className="font-mono text-[11px] text-muted-foreground">{signal.node_id}</span>
                         </TableCell>
-                        <TableCell className="hidden text-xs sm:table-cell">{signal.cluster_id ?? '–'}</TableCell>
-                        <TableCell>{phaseText(t, signal.phase, signal.group)}</TableCell>
-                        <TableCell>
+                        <TableCell className="stack-hide hidden text-xs sm:table-cell">{signal.cluster_id ?? '–'}</TableCell>
+                        <TableCell data-label={t('officer.controls.col.phase')}>{phaseText(t, signal.phase, signal.group)}</TableCell>
+                        <TableCell data-label={t('officer.controls.col.override')}>
                           {active && activeOverride ? (
                             <Badge variant="secondary" className="whitespace-normal">
                               {t('officer.controls.overrideActive', {

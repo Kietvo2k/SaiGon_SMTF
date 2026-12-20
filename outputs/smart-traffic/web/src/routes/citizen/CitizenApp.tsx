@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
+import { MapPin } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
@@ -77,9 +80,17 @@ export function CitizenApp() {
 
   return (
     <section className="mx-auto w-full max-w-5xl space-y-4 py-1 sm:py-2">
-      <div className="space-y-1">
-        <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('citizen.title')}</h2>
-        <p className="text-sm text-muted-foreground">{t('citizen.subtitle')}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('citizen.title')}</h2>
+          <p className="text-sm text-muted-foreground">{t('citizen.subtitle')}</p>
+        </div>
+        <Button asChild variant="outline" size="sm">
+          <Link to="/citizen/map">
+            <MapPin className="h-4 w-4" aria-hidden="true" />
+            {t('citizen.mapLink')}
+          </Link>
+        </Button>
       </div>
 
       <div

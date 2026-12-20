@@ -81,3 +81,24 @@
     color: var(--color-foreground);
   }
 }
+
+/* Bảng xếp thành thẻ trên màn hình hẹp (thêm class stack-table vào <Table>). */
+@media (max-width: 639px) {
+  table.stack-table thead { display: none; }
+  table.stack-table,
+  table.stack-table tbody,
+  table.stack-table tr { display: block; width: 100%; }
+  table.stack-table tr { padding: 0.75rem 0.75rem; border-bottom: 1px solid var(--color-border); }
+  table.stack-table td {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+    padding: 0.25rem 0; text-align: right; max-width: none;
+  }
+  table.stack-table td[data-label]::before {
+    content: attr(data-label); flex: none; text-align: left;
+    font-size: 0.75rem; color: var(--color-muted-foreground);
+  }
+  table.stack-table td.stack-hide { display: none; }
+}
+@media (max-width: 639px) {
+  table.stack-table td:not([data-label]) { justify-content: flex-start; text-align: left; }
+}

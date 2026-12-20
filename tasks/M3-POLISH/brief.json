@@ -1,0 +1,18 @@
+{
+  "task": "M3-POLISH",
+  "role": "code",
+  "branch": "plan12/m3-polish",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-polish",
+  "baseSha": "1c42e0894602b26729fc3528c63a9aa3e3a0ccc5",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M3-CITIZEN", "M3-OFFICER"],
+  "writablePaths": [
+    "tasks/M3-POLISH/",
+    "outputs/smart-traffic/web/src/",
+    "outputs/smart-traffic/web/index.html"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Ở 375 px, bộ đếm và biên lai sau khi nộp VietQR cho vi phạm notified không chồng lấn và số paid khớp giữa các màn; khung Thông báo trống không chiếm chỗ lớn.",
+  "firstCheck": "npm run check"
+}

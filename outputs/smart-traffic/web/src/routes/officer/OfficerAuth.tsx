@@ -249,7 +249,7 @@ export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }:
 
         <Card className="h-fit">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">{t('officer.auth.sampleButton')}</CardTitle>
+            <CardTitle className="text-base">{t('officer.auth.sampleTitle')}</CardTitle>
             <CardDescription>{t('officer.auth.sampleHint')}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">

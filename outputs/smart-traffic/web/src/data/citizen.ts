@@ -366,6 +366,11 @@ function scenarioPlate(plate: string, boundAt: string): LinkedPlate {
   return { plate, vehicle_class: match?.vehicle_class ?? 'car', bound_at: boundAt };
 }
 
+/** Nội dung chuyển khoản thống nhất với mã QR (đã chuẩn hóa: chữ hoa, bỏ dấu gạch). */
+function paymentRefText(violationId: string): string {
+  return `NP ${violationId.replace(/[^A-Za-z0-9]+/g, ' ').trim().toUpperCase()}`;
+}
+
 function makeSamplePayment(id: string, violation: CitizenViolation, createdAt: string): CitizenPayment {
   return {
     id,
@@ -374,7 +379,7 @@ function makeSamplePayment(id: string, violation: CitizenViolation, createdAt: s
     status: 'recorded',
     created_at: createdAt,
     method: 'vietqr',
-    ref: `NOP PHAT ${violation.id}`,
+    ref: paymentRefText(violation.id),
   };
 }
 
@@ -830,7 +835,7 @@ export function createSampleCitizenAdapter(): CitizenDataPort {
         status: 'recorded',
         created_at: new Date().toISOString(),
         method: 'vietqr',
-        ref: `NOP PHAT ${violation.id}`,
+        ref: paymentRefText(violation.id),
       };
       state.payments.push(payment);
       violation.status = 'paid';
@@ -1018,7 +1023,7 @@ export function createApiCitizenAdapter(token: string | null, onUnauthorized?: (
         status: 'recorded',
         created_at: '',
         method: 'vietqr',
-        ref: `NOP PHAT ${item.id}`,
+        ref: paymentRefText(item.id),
       });
     const profile: CitizenProfile = {
       id: 'self',
@@ -1094,7 +1099,7 @@ export function createApiCitizenAdapter(token: string | null, onUnauthorized?: (
         status: 'recorded',
         created_at: new Date().toISOString(),
         method: 'vietqr',
-        ref: `NOP PHAT ${violationId}`,
+        ref: paymentRefText(violationId),
       };
       recordedPayments.set(violationId, payment);
       const next = await loadAccountDashboard();
