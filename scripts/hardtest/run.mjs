@@ -60,7 +60,7 @@ function ciChecks(outputDir) {
     {
       id: 'AGENT-DOCS', command: node, cwd: root, args: ['scripts/agent/check-docs.mjs'], timeoutMs: 3 * minute,
     },
-    nodeTests('GATE-META', ['scripts/hardtest/kpi.test.mjs', 'scripts/hardtest/evidence.test.mjs', 'scripts/hardtest/meta.test.mjs'], 3 * minute, caseIds('GATE-META', 9)),
+    nodeTests('GATE-META', ['scripts/hardtest/kpi.test.mjs', 'scripts/hardtest/evidence.test.mjs', 'scripts/hardtest/meta.test.mjs', 'scripts/hardtest/blocked-skip.test.mjs'], 3 * minute, caseIds('GATE-META', 9)),
     nodeTests('GATE-CROSS', ['scripts/hardtest/cross.test.mjs'], 3 * minute, caseIds('GATE-CROSS', 5)),
     nodeTests('SIM-REGRESSION', ['outputs/hcmc-poc/test/*.test.mjs'], 18 * minute),
     {

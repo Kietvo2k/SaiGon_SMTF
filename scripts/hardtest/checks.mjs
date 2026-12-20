@@ -88,6 +88,15 @@ export function runCheck(check, { outputDir }) {
       const parse = reporters[reporter];
       const source = reportPath ? readFileSync(reportPath, 'utf8') : child.stdout;
       const counts = parse(source);
+      // Ca test bỏ qua có lý do "BLOCKED: …" (ví dụ chờ mô hình Nhóm B) là BLOCKED, không FAIL,
+      // khi mọi ca còn lại đều đạt.
+      const blockedSkips = reporter === 'tap'
+        ? [...source.matchAll(/^\s*ok \d+ - .*?# SKIP BLOCKED:\s*(.*?)\s*$/gm)].map(match => match[1].trim())
+        : [];
+      if (blockedSkips.length && counts.total > 0 && counts.incomplete === blockedSkips.length &&
+          counts.passed === counts.total - blockedSkips.length) {
+        return result('BLOCKED', 'blocked-cases', `Chờ: ${[...new Set(blockedSkips)].join('; ')}`, counts);
+      }
       if (counts.total <= 0 || !Number.isSafeInteger(counts.total) ||
           counts.passed !== counts.total || counts.incomplete !== 0) {
         return result('FAIL', 'incomplete-tests', 'Bộ test rỗng hoặc có ca chưa đạt.', counts);
