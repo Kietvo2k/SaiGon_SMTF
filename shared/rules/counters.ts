@@ -71,9 +71,15 @@ export function fineAmountOf(violation: CounterViolation | null | undefined): nu
   return 0;
 }
 
+// Chỉ vi phạm còn hiệu lực mới cộng vào tổng tiền: trạng thái có pointsDeducted=true trong catalog
+// (confirmed, notified, paid, appealed, upheld); bỏ needs_review, dismissed, cancelled và trạng thái lạ.
+function isEffective(violation: CounterViolation | null | undefined): boolean {
+  return STATE_BY_ID.get(String(violation?.status ?? ''))?.pointsDeducted === true;
+}
+
 export function sumFineAmounts(violations: readonly CounterViolation[]): number {
   let total = 0;
-  for (const violation of violations || []) total += fineAmountOf(violation);
+  for (const violation of violations || []) if (isEffective(violation)) total += fineAmountOf(violation);
   return total;
 }
 

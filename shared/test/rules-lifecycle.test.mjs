@@ -22,6 +22,9 @@ import {
 const CATALOG_DIR = fileURLToPath(new URL('../catalog/', import.meta.url));
 const lifecycle = JSON.parse(readFileSync(join(CATALOG_DIR, 'violation-lifecycle.json'), 'utf8'));
 const roles = JSON.parse(readFileSync(join(CATALOG_DIR, 'roles.json'), 'utf8'));
+const penalties = JSON.parse(readFileSync(join(CATALOG_DIR, 'penalties.json'), 'utf8'));
+// Số điểm của RED-LIGHT / car đọc từ catalog, không ghi cứng trong test.
+const RED_LIGHT_CAR_POINTS = penalties.rules['RED-LIGHT'].car.license_deduction_points;
 const NOW = '2026-12-20T08:00:00Z';
 
 const baseRecord = (over = {}) => ({
@@ -86,7 +89,7 @@ test('nộp phạt bị từ chối khi chưa notified, và sau paid không chuy
   assert.equal(canTransition('confirmed', 'paid', 'citizen'), false);
   assert.equal(canTransition('appealed', 'paid', 'citizen'), false);
   assert.throws(
-    () => applyTransition(baseRecord({ status: 'confirmed', points_deducted: 4 }), 'paid', { id: 'citizen1', role: 'citizen' }, NOW),
+    () => applyTransition(baseRecord({ status: 'confirmed', points_deducted: RED_LIGHT_CAR_POINTS }), 'paid', { id: 'citizen1', role: 'citizen' }, NOW),
     error => error instanceof TransitionError && error.code === 'INVALID_TRANSITION',
   );
 
@@ -109,15 +112,15 @@ test('applyTransition thuần: không sửa bản ghi cũ, trả bản ghi mới
   assert.deepEqual(original, snapshot, 'bản ghi gốc không được đổi');
   assert.notEqual(result.record, original);
   assert.equal(result.record.status, 'confirmed');
-  assert.equal(result.record.points_deducted, 4);
+  assert.equal(result.record.points_deducted, RED_LIGHT_CAR_POINTS);
   assert.equal(result.record.updated_at, NOW);
   assert.deepEqual(result.record.review, { by: 'officer1', role: 'officer', at: NOW });
-  assert.deepEqual(result.effects, [{ type: 'deduct_points', points: 4 }]);
+  assert.deepEqual(result.effects, [{ type: 'deduct_points', points: RED_LIGHT_CAR_POINTS }]);
 
   // Đã trừ điểm trước đó thì không trừ lần hai.
-  const already = applyTransition(baseRecord({ points_deducted: 4 }), 'confirmed', 'system', NOW);
+  const already = applyTransition(baseRecord({ points_deducted: RED_LIGHT_CAR_POINTS }), 'confirmed', 'system', NOW);
   assert.deepEqual(already.effects, [{ type: 'deduct_points', points: 0 }]);
-  assert.equal(already.record.points_deducted, 4);
+  assert.equal(already.record.points_deducted, RED_LIGHT_CAR_POINTS);
 });
 
 test('chuyển trạng thái sai vai trò ném ROLE_FORBIDDEN; sai cạnh ném INVALID_TRANSITION', () => {
@@ -126,7 +129,7 @@ test('chuyển trạng thái sai vai trò ném ROLE_FORBIDDEN; sai cạnh ném I
     error => error instanceof TransitionError && error.code === 'ROLE_FORBIDDEN' && error.from === 'needs_review' && error.to === 'confirmed',
   );
   assert.throws(
-    () => applyTransition(baseRecord({ status: 'notified', points_deducted: 4 }), 'paid', { id: 'officer1', role: 'officer' }, NOW),
+    () => applyTransition(baseRecord({ status: 'notified', points_deducted: RED_LIGHT_CAR_POINTS }), 'paid', { id: 'officer1', role: 'officer' }, NOW),
     error => error instanceof TransitionError && error.code === 'ROLE_FORBIDDEN',
   );
   assert.throws(
@@ -147,7 +150,7 @@ test('confirmed → notified sinh hiệu ứng cho phép nộp; hủy/gỡ hoàn
   let record = baseRecord();
   const confirmed = applyTransition(record, 'confirmed', { id: 'officer1', role: 'officer' }, NOW);
   record = confirmed.record;
-  assert.equal(record.points_deducted, 4);
+  assert.equal(record.points_deducted, RED_LIGHT_CAR_POINTS);
   const notified = applyTransition(record, 'notified', { id: 'officer1', role: 'officer' }, NOW);
   assert.deepEqual(notified.effects, [{ type: 'allow_payment' }]);
   record = notified.record;
@@ -157,7 +160,7 @@ test('confirmed → notified sinh hiệu ứng cho phép nộp; hủy/gỡ hoàn
   const cancelled = applyTransition(appealed.record, 'cancelled', { id: 'officer1', role: 'officer' }, NOW);
   assert.equal(cancelled.record.status, 'cancelled');
   assert.equal(cancelled.record.points_deducted, 0);
-  assert.deepEqual(cancelled.effects, [{ type: 'refund_points', points: 4 }]);
+  assert.deepEqual(cancelled.effects, [{ type: 'refund_points', points: RED_LIGHT_CAR_POINTS }]);
   assert.equal(isTerminalStatus('cancelled'), true);
 
   // cancelled là trạng thái cuối: không nộp lại, không hoàn điểm lần hai.
@@ -187,7 +190,7 @@ test('appealed → upheld → notified (cho nộp lại) và confirmed → dismi
 
   const confirmed = applyTransition(baseRecord(), 'confirmed', { id: 'officer1', role: 'officer' }, NOW).record;
   const dismissedFromConfirmed = applyTransition(confirmed, 'dismissed', { id: 'officer1', role: 'officer' }, NOW);
-  assert.deepEqual(dismissedFromConfirmed.effects, [{ type: 'refund_points', points: 4 }]);
+  assert.deepEqual(dismissedFromConfirmed.effects, [{ type: 'refund_points', points: RED_LIGHT_CAR_POINTS }]);
   assert.equal(dismissedFromConfirmed.record.points_deducted, 0);
 });
 
@@ -197,14 +200,53 @@ test('luồng tự động của hệ thống: needs_review → confirmed → no
   record = applyTransition(record, 'notified', { id: 'system', role: 'system' }, NOW).record;
   record = applyTransition(record, 'appealed', { id: 'system', role: 'system' }, NOW).record;
   assert.equal(record.status, 'appealed');
-  assert.equal(record.points_deducted, 4);
+  assert.equal(record.points_deducted, RED_LIGHT_CAR_POINTS);
   assert.equal(canTransition('confirmed', 'dismissed', 'system'), false, 'hệ thống không gỡ thay cán bộ');
 });
 
-test('hiệu ứng refund_points không âm và không hoàn quá số đã trừ', () => {
-  const confirmed = applyTransition(baseRecord({ points_deducted: 0 }), 'confirmed', { id: 'officer1', role: 'officer' }, NOW).record;
-  const cancelled = applyTransition({ ...confirmed, status: 'appealed' }, 'cancelled', { id: 'officer1', role: 'officer' }, NOW);
-  assert.ok(cancelled.effects.find(e => e.type === 'refund_points').points >= 0);
-  // Trạng thái cancelled sau khi bị gỡ không mang điểm trừ.
+test('hoàn điểm đúng bằng số đã trừ (đọc từ catalog) và chuyển hai lần chỉ hoàn một lần', () => {
+  assert.ok(Number.isInteger(RED_LIGHT_CAR_POINTS) && RED_LIGHT_CAR_POINTS > 0, 'điểm RED-LIGHT/car phải đọc được từ catalog');
+  const confirmed = applyTransition(baseRecord({ points_deducted: 0 }), 'confirmed', { id: 'officer1', role: 'officer' }, NOW);
+  assert.equal(confirmed.record.points_deducted, RED_LIGHT_CAR_POINTS);
+
+  // Lần hoàn thứ nhất: confirmed → dismissed hoàn đúng số đã trừ.
+  const dismissed = applyTransition(confirmed.record, 'dismissed', { id: 'officer1', role: 'officer' }, NOW);
+  assert.deepEqual(dismissed.effects, [{ type: 'refund_points', points: RED_LIGHT_CAR_POINTS }]);
+  assert.equal(dismissed.record.points_deducted, 0);
+
+  // Lần chuyển thứ hai từ trạng thái cuối bị từ chối: không có hiệu ứng hoàn thêm.
+  assert.throws(
+    () => applyTransition(dismissed.record, 'cancelled', { id: 'officer1', role: 'officer' }, NOW),
+    error => error instanceof TransitionError && error.code === 'INVALID_TRANSITION',
+  );
+  assert.throws(
+    () => applyTransition(dismissed.record, 'dismissed', { id: 'officer1', role: 'officer' }, NOW),
+    error => error instanceof TransitionError && error.code === 'INVALID_TRANSITION',
+  );
+  assert.equal(dismissed.record.points_deducted, 0);
+
+  // Nhánh appealed → cancelled cũng hoàn đúng số đã trừ, không âm và không hoàn lại lần hai.
+  let appealed = applyTransition(baseRecord(), 'confirmed', { id: 'officer1', role: 'officer' }, NOW).record;
+  appealed = applyTransition(appealed, 'notified', { id: 'officer1', role: 'officer' }, NOW).record;
+  appealed = applyTransition(appealed, 'appealed', { id: 'citizen1', role: 'citizen' }, NOW).record;
+  const cancelled = applyTransition(appealed, 'cancelled', { id: 'officer1', role: 'officer' }, NOW);
+  assert.deepEqual(cancelled.effects, [{ type: 'refund_points', points: RED_LIGHT_CAR_POINTS }]);
   assert.equal(cancelled.record.points_deducted, 0);
+  assert.throws(
+    () => applyTransition(cancelled.record, 'cancelled', { id: 'officer1', role: 'officer' }, NOW),
+    error => error instanceof TransitionError && error.code === 'INVALID_TRANSITION',
+  );
+});
+
+test('canTransition trả false với đầu vào lạ: null, số, chuỗi rỗng, object', () => {
+  for (const value of [null, undefined, 0, 42, '', {}, []]) {
+    assert.equal(canTransition(value, 'confirmed', 'officer'), false, `from=${String(value)}`);
+    assert.equal(canTransition('needs_review', value, 'officer'), false, `to=${String(value)}`);
+    assert.equal(canTransition('needs_review', 'confirmed', value), false, `role=${String(value)}`);
+  }
+  assert.equal(canTransition(null, null, null), false);
+  assert.equal(canTransition('', '', ''), false);
+  assert.equal(canTransition('needs_review', 'confirmed', ''), false);
+  assert.equal(canTransition('needs_review', '', 'officer'), false);
+  assert.equal(canTransition('', 'confirmed', 'officer'), false);
 });

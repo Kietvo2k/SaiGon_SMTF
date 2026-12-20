@@ -1,0 +1,29 @@
+{
+  "task": "M1-RULES-FIX",
+  "role": "code",
+  "branch": "plan12/m1-rules-fix",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m1-rules-fix",
+  "baseSha": "5f571c067f10560b8cffd77f19e01112e82a0acd",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M1-RULES"],
+  "writablePaths": [
+    "shared/rules/",
+    "shared/catalog/",
+    "shared/scripts/gen-rules.mjs",
+    "shared/scripts/gen-catalog.mjs",
+    "shared/gen/",
+    "shared/test/",
+    "outputs/hcmc-poc/penalty-gen.js",
+    "outputs/hcmc-poc/plate-gen.js",
+    "outputs/hcmc-poc/catalog-gen.js",
+    "tasks/M1-RULES-FIX/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M1-RULES-FIX/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "SPEED với excess_kmh: 0 và RED-LIGHT lớp xe lạ có excess_kmh đều phải trả unverified; sumFineAmounts bỏ needs_review/dismissed/cancelled.",
+  "firstCheck": "node --test shared/test/*.test.mjs"
+}

@@ -1,5 +1,5 @@
 // TỆP SINH TỰ ĐỘNG — sửa shared/catalog rồi chạy npm run gen:catalog
-// Nguồn: shared/catalog/version.json (phiên bản 2, 2026-12-20). Không sửa tay.
+// Nguồn: shared/catalog/version.json (phiên bản 3, 2026-12-20). Không sửa tay.
 // ESM thuần cho 3D (outputs/hcmc-poc), không bundler.
 
 const __freeze = value => {
@@ -10,7 +10,7 @@ const __freeze = value => {
   return value;
 };
 
-export const CATALOG_VERSION = 2;
+export const CATALOG_VERSION = 3;
 export const CATALOG_UPDATED_AT = "2026-12-20";
 export const JUNCTION_NAME_SEPARATOR = "×";
 export const CLUSTERS = __freeze([
@@ -989,6 +989,22 @@ export const SCENARIO_PLATES = __freeze([
     "plate": "59-B2 444.44",
     "vehicle_class": "motorbike"
   }
+]);
+export const SEED_PLATES = 31031;
+export const PLATE_SERIES = "ABCDEFGHKLMNPRSTUVWXYZ";
+export const PLATE_COLORS = __freeze([
+  "trắng",
+  "đen",
+  "xám",
+  "bạc",
+  "đỏ",
+  "xanh dương",
+  "xanh lá",
+  "vàng",
+  "nâu",
+  "cam",
+  "hồng",
+  "tím"
 ]);
 export const TREASURY_ACCOUNT = __freeze({
   "beneficiaryName": "Trung tâm Xử phạt Giao thông Mẫu",

@@ -1,5 +1,5 @@
 // TỆP SINH TỰ ĐỘNG — sửa shared/catalog rồi chạy npm run gen:catalog
-// Nguồn: shared/catalog/version.json (phiên bản 2, 2026-12-20). Không sửa tay.
+// Nguồn: shared/catalog/version.json (phiên bản 3, 2026-12-20). Không sửa tay.
 // Dùng cho web, Vercel Functions và shared/rules.
 
 export type ViolationGroup = "signal" | "agent" | "behavior" | "trait" | "priority";
@@ -120,7 +120,7 @@ export interface ViolationLifecycle {
   transitions: ViolationLifecycleTransition[];
 }
 
-export const CATALOG_VERSION: number = 2;
+export const CATALOG_VERSION: number = 3;
 export const CATALOG_UPDATED_AT: string = "2026-12-20";
 export const JUNCTION_NAME_SEPARATOR: string = "×";
 export const CLUSTERS: readonly Cluster[] = [
@@ -899,6 +899,22 @@ export const SCENARIO_PLATES: readonly ScenarioPlate[] = [
     "plate": "59-B2 444.44",
     "vehicle_class": "motorbike"
   }
+];
+export const SEED_PLATES: number = 31031;
+export const PLATE_SERIES: string = "ABCDEFGHKLMNPRSTUVWXYZ";
+export const PLATE_COLORS: readonly string[] = [
+  "trắng",
+  "đen",
+  "xám",
+  "bạc",
+  "đỏ",
+  "xanh dương",
+  "xanh lá",
+  "vàng",
+  "nâu",
+  "cam",
+  "hồng",
+  "tím"
 ];
 export const TREASURY_ACCOUNT: TreasuryAccount = {
   "beneficiaryName": "Trung tâm Xử phạt Giao thông Mẫu",
