@@ -6,8 +6,13 @@ import { createQueue32, createMemoryStore32 } from '../station-queue-32.js?v=32a
 import {
   createTransport32, resolveApiBase32, buildSignalStates32, toViolationBody32, violationKey32,
   dataUrlToBlob32, base64OfDataUrl32, startStationLoop32, TRANSPORT_32_VERSION, HEARTBEAT_S, BACKOFF_MIN_S,
-  BACKOFF_MAX_S, FRAME_FPS_32, METRICS_S, STATION_LOGIN_32
+  BACKOFF_MAX_S, FRAME_FPS_32, METRICS_S, STATION_CLIENT_32_VERSION, COMMAND_TIMEOUT_MS_32,
+  createStationClient32, mountStationModeUi32, createCommandRouter32, loginStation32,
 } from '../station-client-32.js?v=32a';
+import {
+  resolveStationConfig32, createStationTransport32, stationStatusLabel32,
+  STATION_OFFLINE_LABEL, STATION_VIEWING_LABEL, STATION_WRITING_LABEL,
+} from '../transport-bridge-32.js?v=1';
 
 const BASE = 'http://127.0.0.1:8900';
 const json = (status, body = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -41,7 +46,8 @@ test('hằng số hợp đồng: phiên bản transport, heartbeat 15 s, backoff
   assert.equal(BACKOFF_MAX_S, 30);
   assert.equal(FRAME_FPS_32, 2);
   assert.equal(METRICS_S, 5);
-  assert.equal(STATION_LOGIN_32.username, 'station-3d');
+  assert.equal(STATION_CLIENT_32_VERSION, 'station-client-32b');
+  assert.equal(COMMAND_TIMEOUT_MS_32, 10000);
 });
 
 test('lỗi mạng → giữ trong hàng đợi; online → gửi lại và xoá; gửi đúng đường dẫn và Bearer', async () => {
@@ -458,4 +464,247 @@ test('mã nguồn client không dùng process và không có chữ cấm trên U
   for (const bad of ['giả lập', 'mô phỏng', 'minh họa', 'illustrative', 'simulated', 'demo', 'fake']) {
     assert.equal(hud.toLowerCase().includes(bad), false, `HUD chứa chữ cấm: ${bad}`);
   }
+});
+
+
+// ---- M2-STATION: client trên TrafficTransport v2 (gom lô, lease, lệnh/ack, ngoại tuyến) ----
+
+function fakeBridgeTransport({ conflict = false, allowLease = true, databaseInstance = null } = {}) {
+  const state = {
+    conflict, allowLease, listeners: [], acks: [], requests: [], releases: 0, revoked: false,
+    emit(msg) { for (const fn of [...this.listeners]) fn(msg); },
+  };
+  const transport = {
+    holderId: 'tab-test',
+    databaseInstance: () => databaseInstance,
+    subscribe(fn) { state.listeners.push(fn); return () => { const i = state.listeners.indexOf(fn); if (i >= 0) state.listeners.splice(i, 1); }; },
+    async acquireStation() {
+      if (state.conflict || !state.allowLease) {
+        const err = new Error('Trạm đang được tab khác giữ quyền.');
+        err.status = 409; err.code = 'LEASE_CONFLICT'; err.reasonCode = 'LEASE_CONFLICT';
+        throw err;
+      }
+      return { holder: 'tab-test', expires_at: 1e15, renew_every_ms: 5000, ttl_ms: 15000 };
+    },
+    async releaseStation() { state.releases += 1; },
+    async request(input) { state.requests.push(input); return { ok: true }; },
+    async ackCommand(id, status, extra) { state.acks.push({ id, status, ...(extra || {}) }); },
+    dispose() {},
+  };
+  return { transport, state };
+}
+
+function makeClock32() {
+  let nowMs = 0, nextId = 1;
+  const timers = new Map();
+  return {
+    now: () => nowMs,
+    setTimer(fn, ms) { const id = nextId++; timers.set(id, { at: nowMs + Math.max(0, ms), fn }); return id; },
+    clearTimer(id) { timers.delete(id); },
+    async advance(ms) {
+      const target = nowMs + ms;
+      for (;;) {
+        let pick = null;
+        for (const [id, entry] of timers) if (entry.at <= target && (!pick || entry.at < pick.entry.at)) pick = { id, entry };
+        if (!pick) break;
+        timers.delete(pick.id);
+        nowMs = pick.entry.at;
+        pick.entry.fn();
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      }
+      nowMs = target;
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    },
+  };
+}
+
+const tick32 = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+
+test('bridge: không có emulator/API → transport memory, nhãn "Ngoại tuyến"; cấu hình API lấy từ catalog', async () => {
+  const cfg = resolveStationConfig32({ search: '', pageOrigin: 'http://localhost:5173', storage: null });
+  assert.equal(cfg.apiBaseUrl, 'http://127.0.0.1:8900');
+  assert.equal(cfg.credentials, null, 'không hardcode tài khoản trạm');
+  const offline = await createStationTransport32({
+    config: cfg, probe: true, storage: null, eventTarget: null,
+    fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
+    log: () => {},
+  });
+  assert.equal(offline.mode, 'offline');
+  assert.equal(offline.label, 'Ngoại tuyến');
+  const lease = await offline.transport.acquireStation();
+  assert.ok(lease && lease.holder, 'bản memory vẫn giữ được lease cục bộ');
+  await offline.transport.releaseStation();
+  offline.dispose();
+  assert.equal(stationStatusLabel32({ mode: 'offline' }), STATION_OFFLINE_LABEL);
+  assert.equal(stationStatusLabel32({ mode: 'online', role: 'viewer' }), STATION_VIEWING_LABEL);
+  assert.equal(stationStatusLabel32({ mode: 'online', role: 'writer' }), STATION_WRITING_LABEL);
+});
+
+test('ngoại tuyến: trạm vẫn chạy sim cục bộ bằng memory transport, gom lô vi phạm + số liệu đoạn + metrics', async () => {
+  const clock = makeClock32();
+  const batches = [];
+  const offline = await createStationTransport32({
+    config: resolveStationConfig32({ search: '', pageOrigin: 'http://localhost:5173', storage: null }),
+    probe: true, storage: null, eventTarget: null,
+    fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
+    onBatch: body => batches.push(body), log: () => {},
+  });
+  const client = createStationClient32({
+    transport: null, mode: 'booting', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    pagehideTarget: null, log: () => {},
+  });
+  client.attachTransport(offline.transport, { mode: offline.mode, label: offline.label, dispose: offline.dispose });
+  client.start();
+  await tick32();
+  assert.equal(client.isWriter(), true);
+  assert.equal(client.statusLabel(), 'Ngoại tuyến');
+  client.sendViolation(violationRec('V-OFF', 1));
+  assert.equal(client.sendViolation(violationRec('V-OFF', 1)).duplicate, true, 'không xếp trùng cùng khoá');
+  client.sendHeat({ t_sim: 1, levels: [[1, 0.3]] });
+  client.sendMetrics({ station_id: 'STATION-3D-01', kpi: {} });
+  await clock.advance(2000);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].violations.length, 1);
+  assert.equal(batches[0].segments.length, 1);
+  assert.equal(batches[0].metrics.length, 1);
+  assert.equal(client.stats().queue.duplicates >= 1, true);
+  await client.stop();
+});
+
+test('lease: tab thứ hai không giữ lease chỉ đọc ("Đang xem"), không ghi lô, không ack; pagehide nhả lease', async () => {
+  const clock = makeClock32();
+  const fake = fakeBridgeTransport({ conflict: true, allowLease: false });
+  const pagehide = { listeners: [], addEventListener(t, fn) { if (t === 'pagehide') this.listeners.push(fn); }, removeEventListener(t, fn) { const i = this.listeners.indexOf(fn); if (i >= 0) this.listeners.splice(i, 1); }, fire() { for (const fn of [...this.listeners]) fn({ type: 'pagehide' }); } };
+  const controller = { mode: 'smart', setMode(m) { this.mode = m; }, overridePhase() {}, getMode() { return this.mode; } };
+  const client = createStationClient32({
+    transport: fake.transport, mode: 'online', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    ctx: { controller, tSim: () => 7 }, pagehideTarget: pagehide, log: () => {},
+  });
+  client.start();
+  await tick32();
+  assert.equal(client.role(), 'viewer');
+  assert.equal(client.statusLabel(), 'Đang xem');
+  client.sendViolation(violationRec('V-VIEW', 2));
+  await clock.advance(3000);
+  assert.equal(fake.state.requests.length, 0, 'tab chỉ đọc không gửi lô ghi');
+  const res = await client.handleEvent({ event: 'cmd.signal-mode', data: { command_id: 'cmd-view', mode: 'fixed' } });
+  assert.equal(res.ignored, 'viewer');
+  assert.equal(controller.mode, 'smart', 'tab chỉ đọc không áp dụng lệnh');
+  assert.equal(fake.state.acks.length, 0, 'tab chỉ đọc không ack');
+  // Nhận quyền trạm: tab này được giữ lease → ghi lô, rồi pagehide nhả lease.
+  fake.state.conflict = false; fake.state.allowLease = true;
+  const lease = await client.acquireLease();
+  assert.ok(lease);
+  assert.equal(client.role(), 'writer');
+  assert.equal(client.statusLabel(), 'Đang ghi');
+  await clock.advance(3000);
+  assert.equal(fake.state.requests.length, 1, 'giữ lease thì gửi lô đã xếp');
+  pagehide.fire();
+  await tick32();
+  assert.equal(fake.state.releases, 1, 'pagehide gọi releaseStation');
+  assert.equal(client.role(), 'viewer');
+  await client.stop();
+});
+
+test('UI trạng thái trạm: hiện "Đang xem" + nút "Nhận quyền trạm"; đổi sang "Đang ghi" khi nhận quyền', async () => {
+  const makeEl = tag => ({
+    tag, children: [], dataset: {}, textContent: '', hidden: false, disabled: false, id: '', className: '', type: '',
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    append(...nodes) { this.children.push(...nodes); },
+    addEventListener(type, fn) { this['on' + type] = fn; },
+    removeEventListener() {},
+    remove() { this.removed = true; },
+  });
+  const host = makeEl('aside');
+  const root = { createElement: makeEl, querySelector: sel => (sel === '#smartHud32' ? host : null), body: host };
+  const fake = fakeBridgeTransport({ conflict: true, allowLease: false });
+  const client = createStationClient32({ transport: fake.transport, mode: 'online', pagehideTarget: null, log: () => {} });
+  const ui = mountStationModeUi32(client, { root });
+  client.start();
+  await tick32();
+  const label = host.children[0].children.find(n => n.id === 'stationModeLabel32');
+  const button = host.children[0].children.find(n => n.id === 'stationTakeLease32');
+  assert.equal(label.textContent, 'Trạm: Đang xem');
+  assert.equal(button.textContent, 'Nhận quyền trạm');
+  assert.equal(button.hidden, false);
+  fake.state.conflict = false; fake.state.allowLease = true;
+  await client.acquireLease();
+  await tick32();
+  assert.equal(label.textContent, 'Trạm: Đang ghi');
+  assert.equal(button.hidden, true);
+  ui.dispose();
+  await client.stop();
+});
+
+test('lệnh: áp dụng đổi pha đèn rồi ack applied; lệnh lạ bị rejected có reason_code; quá 10 giây bỏ qua', async () => {
+  const clock = makeClock32();
+  const fake = fakeBridgeTransport();
+  const applied = [];
+  const controller = {
+    overrides: [],
+    setMode(mode) { this.mode = mode; },
+    overridePhase(node, group, duration, by, reason) { this.overrides.push({ node, group, duration, by, reason }); applied.push({ node, group, duration, by, reason }); },
+    getMode() { return this.mode || 'smart'; },
+  };
+  const client = createStationClient32({
+    transport: fake.transport, mode: 'online', now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    ctx: { controller, tSim: () => 42.5 }, pagehideTarget: null, log: () => {},
+  });
+  client.start();
+  await tick32();
+  await clock.advance(1000);   // now = 1000
+  const r1 = await client.handleEvent({ event: 'cmd.signal-override', data: { command_id: 'cmd-1', node_id: 'HX-01', group: 1, duration_s: 30, by: 'officer1', reason: 'kẹt xe', created_at: 900 } });
+  assert.equal(r1.status, 'applied');
+  assert.deepEqual(controller.overrides, [{ node: 'HX-01', group: 1, duration: 30, by: 'officer1', reason: 'kẹt xe' }]);
+  assert.deepEqual(fake.state.acks[0], { id: 'cmd-1', status: 'applied', applied_t_sim: 42.5 });
+  assert.deepEqual(client.commandLog().map(e => e.status), ['pending', 'applied']);
+  // Lệnh trùng command_id không áp dụng/ack lần hai.
+  const dup = await client.handleEvent({ event: 'cmd.signal-override', data: { command_id: 'cmd-1', node_id: 'HX-01', group: 1, duration_s: 30 } });
+  assert.equal(dup.duplicate, true);
+  assert.equal(controller.overrides.length, 1);
+  // Lệnh lạ → rejected kèm reason_code.
+  const r2 = await client.handleEvent({ event: 'cmd.khong-ho-tro', data: { command_id: 'cmd-2', created_at: 900 } });
+  assert.equal(r2.status, 'rejected');
+  assert.equal(r2.reason_code, 'COMMAND_UNSUPPORTED');
+  assert.deepEqual(fake.state.acks[1], { id: 'cmd-2', status: 'rejected', reason_code: 'COMMAND_UNSUPPORTED' });
+  // Lệnh quá 10 giây → bỏ qua, không ack.
+  const r3 = await client.handleEvent({ event: 'cmd.signal-override', data: { command_id: 'cmd-3', node_id: 'HX-01', group: 0, duration_s: 20, created_at: 1000 - COMMAND_TIMEOUT_MS_32 - 1 } });
+  assert.equal(r3.ignored, 'expired');
+  assert.equal(controller.overrides.length, 1);
+  assert.equal(fake.state.acks.length, 2, 'lệnh quá hạn không ack');
+  assert.equal(client.stats().commandsExpired, 1);
+  assert.equal(client.lastCommand().status, 'expired');
+  // Lệnh signal_mode hợp lệ → đổi chế độ và ack applied.
+  const r4 = await client.handleEvent({ event: 'cmd.signal-mode', data: { command_id: 'cmd-4', mode: 'fixed', created_at: 1000 } });
+  assert.equal(r4.status, 'applied');
+  assert.equal(controller.getMode(), 'fixed');
+  await client.stop();
+});
+
+test('router lệnh nhận dạng {type, payload} của commands/{id}: signal_mode và signal_phase', () => {
+  const calls = [];
+  const controller = {
+    setMode: m => calls.push(['mode', m]),
+    overridePhase: (node, group, dur, by, reason) => calls.push(['override', node, group, dur, by, reason]),
+  };
+  const route = createCommandRouter32({ controller, log: () => {} });
+  assert.deepEqual(route({ type: 'signal_mode', payload: { mode: 'smart' } }), { ok: true, mode: 'smart' });
+  assert.equal(route({ type: 'signal_phase', payload: { node_id: 'HX-02', group: 0, duration_s: 15 } }).ok, true);
+  assert.equal(route({ type: 'signal_phase', payload: { node_id: 'HX-02', group: 5 } }).ok, false);
+  assert.equal(route({ type: 'signal_mode', payload: { mode: 'khac' } }).ok, false);
+  assert.equal(route({ type: 'khong-biet', payload: {} }), null);
+  assert.deepEqual(calls[0], ['mode', 'smart']);
+  assert.deepEqual(calls[1], ['override', 'HX-02', 0, 15, 'command', '']);
+});
+
+test('loginStation32 không hardcode tài khoản: đòi transport + email/mật khẩu, vẫn từ chối host ngoài loopback', async () => {
+  await assert.rejects(loginStation32({ baseUrl: 'https://evil.example' }), /máy cục bộ/);
+  await assert.rejects(loginStation32({}), /tài khoản trạm/);
+  const src = readFileSync(new URL('../station-client-32.js', import.meta.url), 'utf8');
+  assert.equal(src.includes('SaiGon@2026'), false, 'không còn mật khẩu hardcode trong client trạm');
+  assert.equal(src.includes('station-3d'), false, 'không còn username trạm hardcode');
+  const smart = readFileSync(new URL('../smart-app-32.js', import.meta.url), 'utf8');
+  assert.equal(smart.includes('STATION_LOGIN_32'), false);
+  assert.equal(smart.includes('backend/app/seed'), false);
 });

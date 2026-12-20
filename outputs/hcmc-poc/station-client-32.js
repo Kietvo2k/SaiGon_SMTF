@@ -1,22 +1,31 @@
-// Client trạm (M1 T11): REST/WS tới backend, vi phạm + bằng chứng, metrics, khung stream, lệnh đèn.
-// Hợp đồng theo backend thật (app/routers/station.py, app/schemas.py, app/ws.py):
-//   - lỗi có dạng {"error": {...}}; vi phạm vào qua POST /station/violations (thiếu trường → 422);
-//   - 409 = đã gửi (xóa khỏi hàng đợi); 401/429/5xx giữ lại + backoff 1→30 s; 4xx khác → dead-letter;
-//   - bằng chứng POST multipart /station/violations/{id}/evidence (trùng kind → 409);
-//   - WS: tin nhắn đầu {"type":"auth","token"} trong 5 s; lệnh cmd.* đến từ backend qua WS.
-// Không dùng `process`; chạy được trong Node (test) và trình duyệt.
+// Client trạm (M2-STATION): nói chuyện qua TrafficTransport v2 (shared/transport qua transport-bridge-32.js).
+//   - Gom lô ghi (vi phạm + số liệu đoạn/metrics/khung): tối đa 20 bản ghi hoặc 2 giây/lô, gửi qua `request`
+//     của transport (POST /api/station/batch), thử lại có backoff, không gửi trùng (khoá nhận diện).
+//   - Lease: chỉ tab giữ `station/lease` mới ghi và ack lệnh; tab khác chỉ đọc, hiện "Đang xem" + nút "Nhận quyền trạm".
+//   - Lệnh: nghe sự kiện `command.created` (hoặc `cmd.*` tương thích), đọc commands/{id} nếu thiếu payload,
+//     bỏ qua lệnh quá 10 giây, áp dụng rồi ack `applied`/`rejected` kèm `reason_code`/`applied_t_sim`.
+//   - Ngoại tuyến: không có emulator/API → dùng bản `memory` của transport, nhãn "Ngoại tuyến", sim vẫn chạy.
+//   - Tài khoản trạm không hardcode: đăng nhập Firebase Auth (emulator) vai trò `station` bằng thông tin
+//     cấu hình từ URL/globalThis/localStorage (transport-bridge-32.js).
+// Giữ lại `createTransport32` REST/WS cũ cho tương thích test/hợp đồng cũ; không dùng `process`.
 import { TRAFFIC_KINDS, createTrafficGeometry31 } from './city-traffic-sim-31.js?v=32c';
-import { DEFAULT_API_BASE, VMS_IDS as VMS_IDS_32 } from './catalog-gen.js?v=1';
-export { VMS_IDS_32 };
+import { VMS_IDS as VMS_IDS_32, VMS_TEXT_MAX } from './catalog-gen.js?v=1';
+import { createBatchQueue32, BATCH_MAX_RECORDS, BATCH_MAX_AGE_MS } from './station-queue-32.js?v=32b';
+import {
+  resolveApiConfig32, readCommandFromTransport32, stationStatusLabel32,
+  STATION_OFFLINE_LABEL, STATION_VIEWING_LABEL, STATION_WRITING_LABEL, STATION_BOOTING_LABEL,
+  STATION_BATCH_PATH_32, STATION_AUTH_STORAGE_KEY_32,
+} from './transport-bridge-32.js?v=1';
+export { VMS_IDS_32, STATION_AUTH_STORAGE_KEY_32 };
 export const TRANSPORT_32_VERSION = 'transport-32a';
+export const STATION_CLIENT_32_VERSION = 'station-client-32b';
 export const STATION_ID_32 = 'STATION-3D-01';
 export const HEARTBEAT_S = 15;
 export const BACKOFF_MIN_S = 1;
 export const BACKOFF_MAX_S = 30;
 export const METRICS_S = 5;
 export const FRAME_FPS_32 = 2;          // khung stream cho camera đang mở: ≤ 2 fps (≤ 120 req/phút)
-// Tài khoản trạm trong seed DEV (app/seed/accounts.json). Chỉ dùng trên máy cục bộ; đổi trước khi trình bày.
-export const STATION_LOGIN_32 = Object.freeze({ username: 'station-3d', password: 'SaiGon@2026' });
+export const COMMAND_TIMEOUT_MS_32 = 10000;
 export const STATION_TOKEN_KEY_32 = 'smart_station_token_32';
 const LOOPBACK_HOSTS_32 = ['127.0.0.1', 'localhost', '[::1]'];
 // Trường của ViolationIn (mục 4.4). Perception còn sinh thêm trường giao diện (status, review…) — không gửi.
@@ -27,20 +36,10 @@ const VIOLATION_FIELDS_32 = [
   'priority_flag', 'priority_reason', 'ocr_confidence', 'detection'
 ];
 
-// Địa chỉ backend: ?api= nếu là máy cục bộ, không thì mặc định. Tài khoản trạm KHÔNG được gửi tới máy khác.
-export function resolveApiBase32(search = '', pageOrigin = globalThis.location?.origin) {
-  let dockerOrigin = null;
-  try {
-    const page = new URL(pageOrigin);
-    if (LOOPBACK_HOSTS_32.includes(page.hostname) && page.port === '8088' && ['http:', 'https:'].includes(page.protocol)) dockerOrigin = page.origin;
-  } catch { /* Node/test hoặc trang không có origin */ }
-  const defaultApi = dockerOrigin || DEFAULT_API_BASE;
-  const raw = new URLSearchParams(String(search || '')).get('api') || defaultApi;
-  let u = null;
-  try { u = new URL(raw, defaultApi); } catch (e) { u = null; }
-  const ok = !!u && (u.protocol === 'http:' || u.protocol === 'https:') && LOOPBACK_HOSTS_32.includes(u.hostname);
-  if (!ok) u = new URL(defaultApi);
-  return { baseUrl: u.origin, wsUrl: `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}/ws/v1`, fallback: !ok };
+// Địa chỉ API cấu hình một chỗ (transport-bridge-32.js đọc DEFAULT_API_BASE từ catalog-gen.js).
+// ?api= chỉ nhận máy cục bộ loopback; tài khoản trạm không bao giờ gửi tới máy khác.
+export function resolveApiBase32(search = '', pageOrigin = (typeof globalThis !== 'undefined' ? globalThis.location?.origin : undefined)) {
+  return resolveApiConfig32(search, pageOrigin);
 }
 
 export function readStoredToken32(storage) {
@@ -50,21 +49,31 @@ function writeStoredToken32(storage, token) {
   try { if (storage) storage.setItem(STATION_TOKEN_KEY_32, token); } catch (e) { /* chế độ riêng tư: không lưu được */ }
 }
 
-// Đăng nhập tài khoản trạm → access_token (vai trò bắt buộc là station). Không đưa mật khẩu vào thông báo lỗi.
-export async function loginStation32({ baseUrl, username = STATION_LOGIN_32.username, password = STATION_LOGIN_32.password,
-  fetchImpl = globalThis.fetch, storage = null } = {}) {
-  const target = new URL(baseUrl);
-  if (!LOOPBACK_HOSTS_32.includes(target.hostname) || !['http:', 'https:'].includes(target.protocol)) {
-    throw new Error('Tài khoản trạm mẫu chỉ dùng trên máy cục bộ');
+// Đăng nhập trạm bằng Firebase Auth (emulator) với vai trò `station` (M2-STATION). Không hardcode tài khoản:
+// email/mật khẩu do người gọi truyền vào (từ URL/globalThis/localStorage qua transport-bridge-32.js).
+// Từ chối host không phải loopback trước khi làm bất cứ việc gì.
+export async function loginStation32({ baseUrl = null, baseUrlOnly = false, email = null, password = null,
+  transport = null, storage = null, fetchImpl = globalThis.fetch } = {}) {
+  if (baseUrl) {
+    const target = new URL(baseUrl);
+    if (!LOOPBACK_HOSTS_32.includes(target.hostname) || !['http:', 'https:'].includes(target.protocol)) {
+      throw new Error('Tài khoản trạm chỉ dùng trên máy cục bộ');
+    }
   }
-  const res = await fetchImpl(`${baseUrl}/api/v1/auth/login`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password })
-  });
-  if (!res.ok) throw new Error(`đăng nhập trạm lỗi (HTTP ${res.status})`);
-  const data = await res.json();
-  if (!data || data.role !== 'station' || !data.access_token) throw new Error('tài khoản đăng nhập không có vai trò station');
-  writeStoredToken32(storage, data.access_token);
-  return data.access_token;
+  if (baseUrlOnly) return null;
+  if (!transport || !email || !password) throw new Error('Cần transport Firebase và tài khoản trạm (email/mật khẩu)');
+  await transport.signInWithEmail(email, password);
+  const auth = typeof transport.authInstance === 'function' ? transport.authInstance() : null;
+  const user = auth && auth.currentUser;
+  let claims = null;
+  try { claims = user && typeof user.getIdTokenResult === 'function' ? (await user.getIdTokenResult()).claims : null; } catch { claims = null; }
+  if (!claims || claims.role !== 'station') {
+    try { await transport.signOutUser(); } catch { /* bỏ qua */ }
+    throw new Error('tài khoản đăng nhập không có vai trò station');
+  }
+  const token = typeof transport.getIdToken === 'function' ? await transport.getIdToken() : null;
+  if (token) writeStoredToken32(storage, token);
+  return { uid: user ? user.uid : null, role: 'station', token };
 }
 
 export function base64OfDataUrl32(dataUrl) {
@@ -437,15 +446,30 @@ export function evidenceMetaOf32(rec, pose, now = new Date()) {
   };
 }
 
-// M5a — lệnh từ backend (WS cmd.*, cùng dạng {event, data}). Giá trị sai bị bỏ qua, không làm dừng vòng chạy.
-//   cmd.scenario {key, params?}: 'none' → dừng; khác → scenarios.start(key, params) (khóa lạ bị từ chối, ví dụ priority-run).
-//   cmd.vms {vms_id, mode, text, lines?}: manual → đặt chữ (tối đa 2 dòng, ≤ 60 ký tự/dòng); auto → trở về hệ thống.
-export const VMS_LINE_MAX_32 = 60;
-export function createCommandRouter32({ scenarios = null, vms = null, log = defaultLog32 } = {}) {
+// M5a — lệnh điều khiển (cùng dạng {event, data}; M2-STATION nhận thêm {type, payload} từ commands/{id}).
+// Giá trị sai bị bỏ qua/từ chối, không làm dừng vòng chạy.
+//   cmd.scenario {key, params?}: 'none' → dừng; khác → scenarios.start(key, params) (khóa lạ bị từ chối).
+//   cmd.vms {vms_id, mode, text, lines?}: manual → đặt chữ (tối đa 2 dòng, ≤ VMS_TEXT_MAX ký tự/dòng); auto → hệ thống.
+//   cmd.signal-mode / type signal_mode {mode: 'fixed'|'smart'}: đổi chế độ đèn.
+//   cmd.signal-override / type signal_override|signal_phase|change_phase|phase {node_id, group, duration_s, by, reason}:
+//     ghi đè pha đèn (ví dụ cán bộ đổi pha tại một nút).
+export const VMS_LINE_MAX_32 = VMS_TEXT_MAX;
+const PHASE_COMMAND_NAMES_32 = new Set(['signal_override', 'signal_phase', 'change_phase', 'set_phase', 'phase', 'override_phase']);
+
+function canonicalCommandName32(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/^cmd[._]/, '').replace(/[-_.\s]+/g, '_');
+}
+
+export function createCommandRouter32({ scenarios = null, vms = null, controller = null, log = defaultLog32 } = {}) {
   return function routeCommand32(msg) {
-    if (!msg || typeof msg.event !== 'string') return null;
-    const d = msg.data && typeof msg.data === 'object' ? msg.data : {};
-    if (msg.event === 'cmd.scenario') {
+    if (!msg || typeof msg !== 'object') return null;
+    const rawEvent = typeof msg.event === 'string' ? msg.event
+      : (typeof msg.type === 'string' ? msg.type : null);
+    if (!rawEvent) return null;
+    const d = msg.data && typeof msg.data === 'object' ? msg.data
+      : (msg.payload && typeof msg.payload === 'object' ? msg.payload : {});
+    const name = canonicalCommandName32(rawEvent);
+    if (name === 'scenario') {
       if (!scenarios) return { ok: false, reason: 'chưa có kịch bản' };
       const key = String(d.key ?? '');
       try {
@@ -457,7 +481,7 @@ export function createCommandRouter32({ scenarios = null, vms = null, log = defa
         return { ok: false, reason: e && e.message };
       }
     }
-    if (msg.event === 'cmd.vms') {
+    if (name === 'vms') {
       const id = String(d.vms_id ?? '');
       if (!vms || !VMS_IDS_32.includes(id)) return { ok: false, reason: 'bảng VMS không hợp lệ' };
       if (d.mode === 'auto') { vms.clearManual(id); return { ok: true, vms_id: id, mode: 'auto' }; }
@@ -467,6 +491,36 @@ export function createCommandRouter32({ scenarios = null, vms = null, log = defa
       if (!lines.length) { vms.clearManual(id); return { ok: true, vms_id: id, mode: 'auto' }; }
       vms.setManual(id, lines);
       return { ok: true, vms_id: id, mode: 'manual', lines };
+    }
+    if (name === 'signal_mode' || name === 'mode' || name === 'set_mode' || name === 'change_mode') {
+      if (!controller || typeof controller.setMode !== 'function') return { ok: false, reason: 'chưa có bộ điều khiển đèn' };
+      const mode = String(d.mode ?? '');
+      if (mode !== 'fixed' && mode !== 'smart') return { ok: false, reason: 'mode phải là fixed hoặc smart' };
+      try {
+        controller.setMode(mode);
+        return { ok: true, mode };
+      } catch (e) {
+        log(`[station] đổi chế độ đèn bị từ chối: ${e && e.message}`);
+        return { ok: false, reason: e && e.message };
+      }
+    }
+    if (PHASE_COMMAND_NAMES_32.has(name)) {
+      if (!controller || typeof controller.overridePhase !== 'function') return { ok: false, reason: 'chưa có bộ điều khiển đèn' };
+      const nodeId = d.node_id ?? d.nodeId ?? d.node;
+      if (typeof nodeId !== 'string' || !nodeId) return { ok: false, reason: 'thiếu node_id' };
+      const group = d.group === undefined || d.group === null ? 0 : Number(d.group);
+      if (group !== 0 && group !== 1) return { ok: false, reason: 'group phải là 0 hoặc 1' };
+      const durationS = d.duration_s === undefined ? Number(d.durationS ?? d.duration ?? 60) : Number(d.duration_s);
+      if (!Number.isFinite(durationS) || durationS <= 0) return { ok: false, reason: 'duration_s không hợp lệ' };
+      const by = String(d.by ?? 'command').slice(0, 64);
+      const reason = String(d.reason ?? '').slice(0, 120);
+      try {
+        controller.overridePhase(nodeId, group, durationS, by, reason);
+        return { ok: true, node_id: nodeId, group, duration_s: durationS };
+      } catch (e) {
+        log(`[station] ghi đè pha "${nodeId.slice(0, 24)}" bị từ chối: ${e && e.message}`);
+        return { ok: false, reason: e && e.message };
+      }
     }
     return null;
   };
@@ -596,5 +650,516 @@ export function startStationLoop32(app, { perception, capture, transport, camera
     stop() { running = false; clearTimeout(timer); streamAllOn(false); setOpen(null); },
     openCamera: id => setOpen(id),
     currentOpen: () => open
+  };
+}
+
+// ---- M2-STATION: client trạm trên TrafficTransport v2 (gom lô, lease, lệnh/ack, ngoại tuyến) ----
+
+const BATCH_OFFLINE_PATHS_32 = /\/station\/(?:batch|violations|heat|frames|metrics)(?:\/|$)/;
+
+function parseTimeMs32(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
+  if (typeof value === 'string' && value) {
+    const n = Number(value);
+    if (Number.isFinite(n) && value.trim() !== '') return n < 1e12 ? n * 1000 : n;
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function isPermanentBatchError32(error) {
+  const status = error && typeof error.status === 'number' ? error.status : null;
+  if (status === null || status === 0) return false;   // mạng/lỗi tạm thời → thử lại
+  if (status === 401 || status === 403 || status === 408 || status === 409 || status === 429) return false;
+  return status >= 400 && status < 500;
+}
+
+function defaultPagehideTarget32() {
+  try {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') return window;
+  } catch { /* bỏ qua */ }
+  return null;
+}
+
+function safeCall32(fn, arg, log) {
+  try { return fn(arg); } catch (e) { if (log) log(`[station] callback lỗi: ${e && e.message}`); return undefined; }
+}
+
+// Tạo client trạm trên TrafficTransport v2. `transport` có thể gắn sau bằng attachTransport()
+// (trang 3D dựng giao diện/HUD/vòng sim đồng bộ trước khi cầu nối transport nạp xong).
+export function createStationClient32({
+  transport = null, mode = transport ? 'online' : 'booting', label = null,
+  stationId = STATION_ID_32, requestPath = STATION_BATCH_PATH_32,
+  maxRecords = BATCH_MAX_RECORDS, maxAgeMs = BATCH_MAX_AGE_MS,
+  now = () => Date.now(),
+  setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = id => clearTimeout(id),
+  ctx = {}, commandRouter = null,
+  onStatus = null, onCommandState = null, onLeaseChange = null,
+  pagehideTarget = defaultPagehideTarget32(), log = defaultLog32,
+} = {}) {
+  let activeTransport = transport;
+  let transportMode = mode;
+  let transportLabel = label;
+  let transportDispose = null;
+  let role = 'viewer';
+  let lease = null;
+  let leaseLostReason = null;
+  let started = false, startRequested = false, stopped = false;
+  let unsubscribeEvents = null;
+  let pagehideBound = false;
+  const processedCommands = new Set();
+  let lastCommand = null;
+  const commandLog = [];
+  const statusSubs = new Set();
+  const listeners = [];
+  const stats = {
+    violationsQueued: 0, violationsSent: 0, batchesSent: 0, batchErrors: 0, deadLetters: 0, segmentsSent: 0,
+    metricsSent: 0, framesSent: 0, commandsApplied: 0, commandsRejected: 0, commandsExpired: 0,
+    commandsIgnored: 0, leaseAcquired: 0, leaseLost: 0,
+  };
+  const list = (value) => (Array.isArray(value) ? value.slice() : []);
+  const simTimeNow32 = () => {
+    try {
+      if (typeof ctx.tSim === 'function') { const v = Number(ctx.tSim()); return Number.isFinite(v) ? v : 0; }
+      if (ctx.sim && ctx.sim.counters) { const v = Number(ctx.sim.counters.t); return Number.isFinite(v) ? v : 0; }
+    } catch { /* bỏ qua */ }
+    return 0;
+  };
+
+  const currentLabel = () => {
+    if (transportMode === 'offline') return STATION_OFFLINE_LABEL;
+    if (transportLabel) return transportLabel;
+    return stationStatusLabel32({ mode: transportMode, role });
+  };
+  const stateSnapshot = () => ({
+    mode: transportMode,
+    connected: transportMode === 'online',
+    offline: transportMode === 'offline',
+    label: currentLabel(),
+    role,
+    writable: role === 'writer',
+    lease: lease ? { ...lease } : null,
+    leaseLostReason,
+    pending: batchQueue.size(),
+    pendingRecords: batchQueue.pending(),
+    inFlight: batchQueue.inFlight(),
+    stationId,
+    lastCommand: lastCommand ? { ...lastCommand } : null,
+    commandLog: commandLog.slice(),
+    stats: { ...stats },
+  });
+  const emitStatus = () => {
+    const snap = stateSnapshot();
+    for (const fn of [...statusSubs]) safeCall32(fn, snap, log);
+    if (typeof onStatus === 'function') safeCall32(onStatus, snap, log);
+  };
+
+  async function sendBatch32(records) {
+    if (!activeTransport || typeof activeTransport.request !== 'function') {
+      throw new Error('transport chưa sẵn sàng');
+    }
+    const violations = [], segments = [], metrics = [], frames = [];
+    for (const rec of records) {
+      if (!rec || typeof rec !== 'object') continue;
+      if (rec.kind === 'violation') {
+        const body = { ...(rec.body || {}) };
+        if (!body.occurred_at) body.occurred_at = new Date(now()).toISOString();
+        if (rec.evidence && rec.evidence.length) body.evidence = list(rec.evidence);
+        violations.push(body);
+      } else if (rec.kind === 'segments' || rec.kind === 'heat') {
+        segments.push(rec.payload);
+      } else if (rec.kind === 'metrics') {
+        metrics.push(rec.payload);
+      } else if (rec.kind === 'frame') {
+        frames.push(rec.payload);
+      }
+    }
+    const body = {
+      station_id: stationId, t: new Date(now()).toISOString(), mode: transportMode,
+      violations, segments, metrics, frames,
+    };
+    const result = await activeTransport.request({ method: 'POST', path: requestPath, body });
+    stats.violationsSent += violations.length;
+    stats.segmentsSent += segments.length;
+    stats.metricsSent += metrics.length;
+    stats.framesSent += frames.length;
+    stats.batchesSent += 1;
+    return result;
+  }
+
+  const batchQueue = createBatchQueue32({
+    maxRecords, maxAgeMs, now, setTimer, clearTimer, log,
+    keyOf: rec => (rec && rec.key !== undefined && rec.key !== null ? rec.key : null),
+    modeOf: rec => (rec && rec.dedupe === 'replace' ? 'replace' : 'drop'),
+    send: sendBatch32,
+    isPermanentError: isPermanentBatchError32,
+    onPermanentError: (error, records) => {
+      stats.deadLetters += records.length;
+      log(`[station] lô lỗi vĩnh viễn (${error && error.message}); bỏ ${records.length} bản ghi`);
+    },
+  });
+  batchQueue.pause();   // chỉ ghi khi giữ lease
+
+  function setRole(next, reason = null) {
+    const changed = role !== next;
+    role = next;
+    if (role === 'writer') batchQueue.resume();
+    else batchQueue.pause();
+    leaseLostReason = role === 'viewer' ? (reason ?? leaseLostReason ?? null) : null;
+    if (changed || reason) {
+      if (typeof onLeaseChange === 'function') safeCall32(onLeaseChange, { role, reason, lease: lease ? { ...lease } : null }, log);
+    }
+    emitStatus();
+  }
+
+  async function acquireLease() {
+    if (stopped || !activeTransport) return null;
+    try {
+      const next = await activeTransport.acquireStation();
+      lease = next ? { ...next } : { holder: activeTransport.holderId || 'local' };
+      stats.leaseAcquired += 1;
+      setRole('writer', null);
+      return lease;
+    } catch (error) {
+      lease = null;
+      const reason = (error && (error.reasonCode || error.code)) || 'LEASE_CONFLICT';
+      stats.leaseLost += 1;
+      setRole('viewer', reason);
+      log(`[station] không giữ được lease (${reason}): ${error && error.message}`);
+      return null;
+    }
+  }
+
+  function handleLeaseLost(event) {
+    const reason = (event && (event.reason_code || event.reasonCode)) || 'LEASE_LOST';
+    if (role === 'viewer' && lease === null) return;
+    lease = null;
+    stats.leaseLost += 1;
+    setRole('viewer', reason);
+    log(`[station] mất quyền trạm (${reason}); chuyển sang ${STATION_VIEWING_LABEL}.`);
+  }
+
+  async function releaseLease(reason = 'pagehide') {
+    if (role === 'writer' || lease) setRole('viewer', reason);
+    lease = null;
+    if (activeTransport && typeof activeTransport.releaseStation === 'function') {
+      try { await activeTransport.releaseStation(); } catch { /* bỏ qua */ }
+    }
+    emitStatus();
+  }
+
+  const onPagehide32 = () => { void releaseLease('pagehide'); };
+  function bindPagehide() {
+    if (pagehideBound || !pagehideTarget || typeof pagehideTarget.addEventListener !== 'function') return;
+    try { pagehideTarget.addEventListener('pagehide', onPagehide32); pagehideBound = true; } catch { /* bỏ qua */ }
+  }
+  function unbindPagehide() {
+    if (!pagehideBound || !pagehideTarget || typeof pagehideTarget.removeEventListener !== 'function') return;
+    try { pagehideTarget.removeEventListener('pagehide', onPagehide32); } catch { /* bỏ qua */ }
+    pagehideBound = false;
+  }
+
+  function recordCommand(entry) {
+    commandLog.push({ ...entry });
+    if (commandLog.length > 50) commandLog.shift();
+    lastCommand = { ...entry };
+    if (typeof onCommandState === 'function') safeCall32(onCommandState, { ...entry }, log);
+  }
+
+  function routeCommandViaContext32(msg) {
+    if (typeof commandRouter === 'function') return commandRouter(msg);
+    const readScenarios = () => { try { return ctx.scenarios || null; } catch { return null; } };
+    const readVms = () => { try { return ctx.vms || null; } catch { return null; } };
+    const readController = () => { try { return ctx.controller || null; } catch { return null; } };
+    return createCommandRouter32({ scenarios: readScenarios(), vms: readVms(), controller: readController(), log })(msg);
+  }
+
+  async function handleCommandEvent32(event, data) {
+    if (role !== 'writer') {
+      stats.commandsIgnored += 1;
+      return { ignored: 'viewer' };
+    }
+    const d = data && typeof data === 'object' ? data : {};
+    const commandId = d.command_id || d.commandId || d.id || null;
+    if (commandId && processedCommands.has(commandId)) return { duplicate: true, command_id: commandId };
+    let full = null;
+    if (commandId && (event === 'command.created' || event === 'commands.created')) {
+      full = await readCommandFromTransport32(activeTransport, commandId);
+    }
+    const command = full && typeof full === 'object' ? full : {};
+    const currentStatus = typeof command.status === 'string' ? command.status : null;
+    if (currentStatus === 'applied' || currentStatus === 'rejected' || currentStatus === 'expired') {
+      stats.commandsIgnored += 1;
+      if (commandId) processedCommands.add(commandId);
+      return { ignored: currentStatus };
+    }
+    const commandType = String(command.type || command.action || d.type || (event.startsWith('cmd.') ? event.slice(4) : event));
+    const payload = command.payload && typeof command.payload === 'object' && !Array.isArray(command.payload)
+      ? command.payload
+      : (d.payload && typeof d.payload === 'object' && !Array.isArray(d.payload)
+        ? d.payload
+        : (event.startsWith('cmd.') ? d : (typeof command.payload === 'object' && command.payload ? command.payload : d)));
+    // Lệnh quá 10 giây thì bỏ qua (không áp dụng, không ack): server/người gửi đánh expired.
+    const createdAt = parseTimeMs32(command.created_at ?? d.created_at);
+    const expiresAt = parseTimeMs32(command.expires_at ?? d.expires_at);
+    const deadline = expiresAt !== null ? expiresAt : (createdAt !== null ? createdAt + COMMAND_TIMEOUT_MS_32 : null);
+    if (deadline !== null && now() >= deadline) {
+      stats.commandsExpired += 1;
+      if (commandId) processedCommands.add(commandId);
+      recordCommand({ command_id: commandId, type: commandType, status: 'expired', reason_code: 'COMMAND_EXPIRED', at: now(), ignored: true });
+      emitStatus();
+      log(`[station] bỏ lệnh ${commandId || commandType} đã quá 10 giây`);
+      return { ignored: 'expired', command_id: commandId };
+    }
+    if (commandId) processedCommands.add(commandId);
+    recordCommand({ command_id: commandId, type: commandType, status: 'pending', at: now() });
+    emitStatus();
+    let result;
+    try {
+      result = routeCommandViaContext32({ type: commandType, event: event.startsWith('cmd.') ? event : undefined, data: payload, payload, command_id: commandId });
+    } catch (error) {
+      result = { ok: false, reason: error && error.message };
+    }
+    if (result === null || result === undefined) result = { ok: false, reason: 'COMMAND_UNSUPPORTED', reason_code: 'COMMAND_UNSUPPORTED' };
+    const status = result.ok ? 'applied' : 'rejected';
+    const reasonCode = status === 'rejected' ? String(result.reason_code || result.reason || 'COMMAND_REJECTED').slice(0, 80) : null;
+    const appliedT = status === 'applied' ? simTimeNow32() : null;
+    let ackOk = true;
+    if (commandId && typeof activeTransport?.ackCommand === 'function') {
+      try {
+        await activeTransport.ackCommand(commandId, status, status === 'applied'
+          ? { applied_t_sim: appliedT ?? 0 }
+          : { reason_code: reasonCode });
+      } catch (error) {
+        ackOk = false;
+        const code = error && (error.reasonCode || error.code);
+        log(`[station] ack lệnh ${commandId} lỗi: ${error && error.message}`);
+        if (code === 'LEASE_REQUIRED' || code === 'LEASE_LOST' || code === 'LEASE_EXPIRED' || (error && error.status === 403)) {
+          handleLeaseLost({ reason_code: code || 'LEASE_LOST' });
+        }
+      }
+    }
+    if (status === 'applied') stats.commandsApplied += 1; else stats.commandsRejected += 1;
+    recordCommand({
+      command_id: commandId, type: commandType, status, at: now(),
+      ...(reasonCode ? { reason_code: reasonCode } : {}),
+      ...(appliedT !== null ? { applied_t_sim: appliedT } : {}),
+      ack_ok: ackOk,
+    });
+    emitStatus();
+    // Thông báo cho listener cũ (HUD/scenarios) sau khi đã áp dụng; lỗi listener không ảnh hưởng ack.
+    for (const fn of [...listeners]) {
+      safeCall32(fn, { event: event.startsWith('cmd.') ? event : `cmd.${commandType.replace(/_/g, '-')}`, type: commandType, data: payload, command_id: commandId }, log);
+    }
+    return { command_id: commandId, status, reason_code: reasonCode, applied_t_sim: appliedT, ack_ok: ackOk };
+  }
+
+  async function handleEvent(msg) {
+    if (!msg || typeof msg !== 'object') return null;
+    const event = typeof msg.event === 'string' ? msg.event : (typeof msg.type === 'string' ? msg.type : '');
+    if (!event) return null;
+    const data = msg.data && typeof msg.data === 'object' ? msg.data : (msg.payload && typeof msg.payload === 'object' ? msg.payload : {});
+    if (event === 'command.created' || event === 'commands.created' || event.startsWith('cmd.')) {
+      return handleCommandEvent32(event, data);
+    }
+    return null;
+  }
+
+  function beginActive() {
+    if (stopped || !activeTransport) return;
+    if (unsubscribeEvents) { try { unsubscribeEvents(); } catch { /* bỏ qua */ } unsubscribeEvents = null; }
+    bindPagehide();
+    if (typeof activeTransport.subscribe === 'function') {
+      try {
+        unsubscribeEvents = activeTransport.subscribe(msg => { void handleEvent(msg); });
+      } catch (error) {
+        log(`[station] không nghe được sự kiện: ${error && error.message}`);
+      }
+    }
+    if (typeof activeTransport.ackCommand === 'function' || typeof activeTransport.acquireStation === 'function') {
+      void acquireLease();
+    } else {
+      setRole('writer', null);
+    }
+  }
+
+  function attachTransport(nextTransport, { mode: nextMode = 'online', label: nextLabel = null, reason = null, dispose = null } = {}) {
+    if (stopped) return false;
+    if (activeTransport && activeTransport !== nextTransport) {
+      if (unsubscribeEvents) { try { unsubscribeEvents(); } catch { /* bỏ qua */ } unsubscribeEvents = null; }
+    }
+    activeTransport = nextTransport;
+    transportMode = nextMode || 'online';
+    transportLabel = nextLabel;
+    transportDispose = dispose;
+    role = 'viewer';
+    lease = null;
+    leaseLostReason = null;
+    batchQueue.pause();
+    emitStatus();
+    if (startRequested || started) beginActive();
+    return true;
+  }
+
+  function start() {
+    if (stopped) return;
+    started = true;
+    startRequested = true;
+    if (!activeTransport) return;
+    beginActive();
+  }
+
+  async function stop() {
+    if (stopped) return;
+    stopped = true;
+    unbindPagehide();
+    if (unsubscribeEvents) { try { unsubscribeEvents(); } catch { /* bỏ qua */ } unsubscribeEvents = null; }
+    try { await releaseLease('stop'); } catch { /* bỏ qua */ }
+    batchQueue.stop();
+    if (typeof transportDispose === 'function') { try { transportDispose(); } catch { /* bỏ qua */ } }
+    emitStatus();
+  }
+
+  function enqueueRecord(record) {
+    const res = batchQueue.enqueue(record);
+    emitStatus();
+    return res;
+  }
+
+  return {
+    handlesCommands32: true,
+    stationId,
+    requestPath,
+    // Gắn transport v2 sau khi cầu nối nạp xong (hoặc đổi sang memory ngoại tuyến).
+    attachTransport,
+    start,
+    stop,
+    dispose: stop,
+    acquireLease,
+    releaseLease,
+    handleLeaseLost,
+    handleEvent,
+    // --- API tương thích vòng trạm/HUD cũ ---
+    sendViolation(record, evidence = []) {
+      const body = toViolationBody32(record);
+      const key = violationKey32(body);
+      const res = enqueueRecord({ kind: 'violation', dedupe: 'drop', key, body, evidence: list(evidence).map(e => ({ kind: e.kind, dataUrl: e.dataUrl })) });
+      if (res.queued) stats.violationsQueued += 1;
+      return { id: null, queued: !!res.queued, duplicate: !!res.duplicate, key };
+    },
+    sendMetrics(payload) {
+      enqueueRecord({ kind: 'metrics', dedupe: 'replace', key: 'metrics', payload });
+      return true;
+    },
+    sendHeat(payload) {
+      enqueueRecord({ kind: 'segments', dedupe: 'replace', key: 'heat', payload });
+      return true;
+    },
+    sendSegments(payload, id = 'default') {
+      enqueueRecord({ kind: 'segments', dedupe: 'replace', key: `segment:${id}`, payload });
+      return true;
+    },
+    sendFrame(cameraId, seq, jpegBase64, w, h) {
+      enqueueRecord({
+        kind: 'frame', dedupe: 'replace', key: `frame:${cameraId}`,
+        payload: { camera_id: cameraId, seq, t: new Date(now()).toISOString(), jpeg_base64: jpegBase64, w, h },
+      });
+      return true;
+    },
+    flush: () => batchQueue.flush(),
+    pendingCount: async () => batchQueue.size(),
+    deadLetterCount: () => stats.deadLetters,
+    connectionState: () => (transportMode === 'online' ? 'online' : 'offline'),
+    mode: () => transportMode,
+    role: () => role,
+    isWriter: () => role === 'writer',
+    statusLabel: currentLabel,
+    lease: () => (lease ? { ...lease } : null),
+    leaseLostReason: () => leaseLostReason,
+    state: stateSnapshot,
+    lastCommand: () => (lastCommand ? { ...lastCommand } : null),
+    commandLog: () => commandLog.map(entry => ({ ...entry })),
+    stats: () => ({ ...stats, queue: batchQueue.stats() }),
+    onStatus(fn) {
+      if (typeof fn !== 'function') return () => {};
+      statusSubs.add(fn);
+      safeCall32(fn, stateSnapshot(), log);
+      return () => statusSubs.delete(fn);
+    },
+    onCommand(fn) {
+      if (typeof fn !== 'function') return () => {};
+      listeners.push(fn);
+      return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
+    },
+  };
+}
+
+// Gắn bảng trạng thái trạm vào HUD: nhãn "Đang ghi"/"Đang xem"/"Ngoại tuyến", nút "Nhận quyền trạm"
+// khi tab không giữ lease, và dòng trạng thái lệnh gần nhất (pending → applied/rejected/expired).
+export function mountStationModeUi32(client, { root = (typeof document !== 'undefined' ? document : null), host = '#smartHud32' } = {}) {
+  if (!client || !root || typeof root.createElement !== 'function') {
+    return { update() {}, dispose() {} };
+  }
+  const doc = root.documentElement ? root : root;
+  if (root.querySelector && root.querySelector('#stationMode32')) {
+    return { update() {}, dispose() {} };
+  }
+  const hostEl = (root.querySelector && root.querySelector(host)) || (doc && doc.body);
+  if (!hostEl || typeof hostEl.append !== 'function') return { update() {}, dispose() {} };
+  const box = doc.createElement('div');
+  box.id = 'stationMode32';
+  box.className = 'station-mode32';
+  box.setAttribute('aria-label', 'Trạng thái trạm 3D');
+  const labelEl = doc.createElement('p');
+  labelEl.id = 'stationModeLabel32';
+  labelEl.setAttribute('role', 'status');
+  labelEl.setAttribute('aria-live', 'polite');
+  const cmdsEl = doc.createElement('p');
+  cmdsEl.id = 'stationCommandStatus32';
+  cmdsEl.setAttribute('aria-live', 'polite');
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.id = 'stationTakeLease32';
+  button.textContent = 'Nhận quyền trạm';
+  box.append(labelEl, cmdsEl, button);
+  hostEl.append(box);
+
+  const update = snap => {
+    const s = snap || client.state();
+    labelEl.textContent = `Trạm: ${s.label}`;
+    box.dataset.mode = s.mode;
+    box.dataset.role = s.role;
+    box.dataset.label = s.label;
+    labelEl.dataset.mode = s.mode;
+    labelEl.dataset.role = s.role;
+    const last = s.lastCommand;
+    if (last) {
+      const reason = last.reason_code ? ` · ${last.reason_code}` : '';
+      cmdsEl.textContent = `Lệnh ${last.command_id || last.type || ''}: ${last.status}${reason}`;
+      cmdsEl.dataset.status = last.status;
+    } else {
+      cmdsEl.textContent = 'Chưa có lệnh';
+      cmdsEl.dataset.status = '';
+    }
+    const showButton = s.mode !== 'booting' && s.role !== 'writer';
+    button.hidden = !showButton;
+    button.disabled = !showButton;
+  };
+  const onClick = () => {
+    button.disabled = true;
+    Promise.resolve(client.acquireLease()).then(() => update()).catch(() => update());
+  };
+  if (typeof button.addEventListener === 'function') button.addEventListener('click', onClick);
+  else button.onclick = onClick;
+  const unsubscribe = client.onStatus(update);
+  update();
+  return {
+    update,
+    dispose() {
+      if (typeof unsubscribe === 'function') unsubscribe();
+      if (typeof button.removeEventListener === 'function') button.removeEventListener('click', onClick);
+      if (box.remove) box.remove();
+    },
   };
 }

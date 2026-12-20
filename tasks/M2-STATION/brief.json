@@ -1,0 +1,27 @@
+{
+  "task": "M2-STATION",
+  "role": "code",
+  "branch": "plan12/m2-station",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m2-station",
+  "baseSha": "ee2b4a2f1a682179172fad197546bef7f9998ed6",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M2-STATION"],
+  "writablePaths": [
+    "tasks/M2-STATION/",
+    "outputs/hcmc-poc/station-client-32.js",
+    "outputs/hcmc-poc/smart-app-32.js",
+    "outputs/hcmc-poc/station-queue-32.js",
+    "outputs/hcmc-poc/transport-bridge-32.js",
+    "outputs/hcmc-poc/vendor/transport-v2-32.js",
+    "outputs/hcmc-poc/test/station-client-32.test.mjs",
+    "outputs/hcmc-poc/test/station-url-32.test.mjs",
+    "outputs/hcmc-poc/test/station-queue-32-batch.test.mjs",
+    "outputs/hcmc-poc/test/station-budget-32.test.mjs",
+    "scripts/build-transport-esm.mjs",
+    "firebase.station-test.json"
+  ],
+  "requiredReads": [],
+  "round": 0,
+  "edgeCase": "Tab thứ hai không giữ lease chỉ đọc (hiện 'Đang xem' kèm nút 'Nhận quyền trạm'), không ghi lô và không ack; lệnh quá 10 giây bị bỏ qua; không có emulator hoặc API thì trạm chạy tiếp bằng transport memory với nhãn 'Ngoại tuyến'.",
+  "firstCheck": "node --test outputs/hcmc-poc/test/station-queue-32-batch.test.mjs outputs/hcmc-poc/test/station-budget-32.test.mjs outputs/hcmc-poc/test/station-client-32.test.mjs outputs/hcmc-poc/test/station-url-32.test.mjs"
+}
