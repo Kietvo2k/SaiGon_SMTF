@@ -457,3 +457,94 @@ body[data-app="smart"].ui-hidden #smartHud32{opacity:0;pointer-events:none}
   body[data-app="smart"] .hud span:nth-child(n+2){display:none}
   body[data-app="smart"] .hud b{font-size:8px;white-space:normal}
 }
+
+/* ===== M2-DECLUTTER · bố cục gọn cho app=smart (chế độ cổ điển không bị ảnh hưởng) =====
+   Trái trên: logo + điều hướng (một khối). Phải: một bảng có tab, ≤ 70 % chiều cao, thu gọn về một nút.
+   Đáy: một thanh trạng thái mảnh. Cỡ chữ ≥ 11 px, nút ≥ 32 px. */
+body[data-app="smart"] .smart-panel-toggle32{
+  position:fixed;z-index:11;right:var(--edge);top:var(--edge);height:36px;min-width:36px;padding:0 14px;
+  display:flex;align-items:center;justify-content:center;gap:8px;border-radius:12px;
+  color:var(--ink);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;
+  background:linear-gradient(145deg,rgba(13,39,44,.62),rgba(6,23,28,.5));border:1px solid var(--glass-edge);
+  box-shadow:0 8px 28px rgba(0,12,16,.22);backdrop-filter:blur(17px) saturate(1.12);-webkit-backdrop-filter:blur(17px) saturate(1.12);
+  transition:opacity .25s;
+}
+body[data-app="smart"] .smart-panel-toggle32:hover,body[data-app="smart"] .smart-panel-toggle32:focus-visible{outline:none;border-color:rgba(121,211,189,.6)}
+body[data-app="smart"].smart-panel-collapsed #smartHud32{display:none}
+body[data-app="smart"].ui-hidden .smart-panel-toggle32,body[data-app="smart"].ui-hidden .hud-perf-pop32{opacity:0;pointer-events:none}
+/* Gợi ý "hạ mật độ chi tiết" thuộc chức năng 31A (điều khiển mật độ đã ẩn ở smart) nên ẩn theo. */
+body[data-app="smart"] #densitySuggest{display:none!important}
+body[data-app="smart"] .hud-lock32{display:inline-flex;align-items:center;color:#f2cf8e;font-size:11px;letter-spacing:.02em;white-space:nowrap;cursor:help}
+body[data-app="smart"] .hud-btn32{
+  min-height:32px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:rgba(221,238,233,.07);
+  color:var(--ink);font-size:12px;font-weight:700;cursor:pointer;
+}
+body[data-app="smart"] .hud-btn32:hover,body[data-app="smart"] .hud-btn32:focus-visible,body[data-app="smart"] .hud-btn32[aria-expanded="true"]{outline:none;border-color:rgba(121,211,189,.6);background:rgba(121,211,189,.14)}
+body[data-app="smart"] .hud-perf-pop32{
+  position:fixed;z-index:12;left:50%;bottom:calc(var(--edge) + 52px);transform:translateX(-50%);
+  width:min(340px,calc(100% - 2 * var(--edge)));max-height:min(60vh,420px);overflow-y:auto;overscroll-behavior:contain;
+  padding:12px 14px;border-radius:14px;background:linear-gradient(145deg,rgba(13,39,44,.9),rgba(6,23,28,.86));
+}
+body[data-app="smart"] .hud-perf-pop32[hidden]{display:none}
+body[data-app="smart"] .hud-perf-pop32 summary{display:none}
+body[data-app="smart"] .hud-perf-pop32 .smart-performance32{margin:0;border:0;padding:0}
+body[data-app="smart"] .hud-perf-pop32 .density-head span{font-size:13px;font-weight:700}
+body[data-app="smart"] .hud-perf-pop32 .mode-options button{min-height:36px;font-size:12px}
+
+@media(min-width:761px){
+  /* Trái trên: logo + điều hướng trong MỘT khối; nút ẩn giao diện đứng cạnh khối. */
+  body[data-app="smart"] .topbar{
+    left:calc(var(--edge) + 284px);top:var(--edge);width:auto;height:36px;padding:0;gap:0;
+    background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;
+  }
+  body[data-app="smart"] .topbar #toggleUi{
+    margin:0;width:36px;height:36px;min-width:36px;border-radius:12px;display:grid;place-items:center;
+    background:linear-gradient(145deg,rgba(13,39,44,.62),rgba(6,23,28,.5));border:1px solid var(--glass-edge);
+    box-shadow:0 8px 28px rgba(0,12,16,.22);backdrop-filter:blur(17px);-webkit-backdrop-filter:blur(17px);
+  }
+  body[data-app="smart"].ui-hidden .topbar{left:var(--edge);width:36px;height:36px;padding:0;opacity:1;pointer-events:auto}
+  body[data-app="smart"] #cityNav{top:var(--edge);left:var(--edge);width:276px;padding:12px;border-radius:15px;max-height:calc(100dvh - 2 * var(--edge) - 56px);overflow-y:auto}
+  body[data-app="smart"] #cityNav.collapsed{width:216px}
+  body[data-app="smart"] #cityNav .nav-head{min-height:36px;gap:8px}
+  body[data-app="smart"] #cityNav .nav-title32{display:flex;flex-direction:column;gap:2px;min-width:0}
+  body[data-app="smart"] #cityNav .nav-head .brand{display:block;font-size:13px;font-weight:800;letter-spacing:.16em;line-height:1.2}
+  body[data-app="smart"] #cityNav .nav-head small{display:block;color:var(--mint);font-size:11px;letter-spacing:.04em;line-height:1.2}
+  body[data-app="smart"] #cityNav .nav-body{max-height:none;margin-top:10px}
+  body[data-app="smart"] #cityNav .nav-views{grid-auto-rows:minmax(38px,auto);gap:6px}
+  body[data-app="smart"] #cityNav .nav-views button{height:auto;min-height:38px;padding:6px 8px;font-size:12px;line-height:1.2;white-space:normal}
+  body[data-app="smart"] #cityNav .nav-views button:last-child:nth-child(odd){grid-column:1/-1}
+  body[data-app="smart"] #cityNav .nav-light{margin-top:8px}
+  body[data-app="smart"] #cityNav .nav-light button{height:34px;font-size:12px}
+  body[data-app="smart"] .nav-cone{margin-top:10px;font-size:12px;min-height:32px}
+  /* Phải: một bảng, ≤ 70 % chiều cao màn hình, cuộn bên trong. */
+  body[data-app="smart"] #smartHud32{
+    top:calc(var(--edge) + 44px);right:var(--edge);width:320px;
+    max-height:min(70vh,calc(100dvh - var(--edge) - 44px - 60px));
+    padding:14px;border-radius:15px;font-size:12px;
+  }
+  body[data-app="smart"] #smartHud32 h2{font-size:14px;margin:4px 0 8px}
+  /* Đáy: một thanh trạng thái mảnh. */
+  body[data-app="smart"] .hud{
+    left:50%;bottom:var(--edge);height:44px;gap:14px;padding:0 6px 0 14px;border-radius:12px;
+    font-size:11px;letter-spacing:.04em;white-space:nowrap;max-width:calc(100% - 2 * var(--edge));
+  }
+  body[data-app="smart"] .hud span{align-items:center}
+  body[data-app="smart"] .hud i{font-size:13px;font-style:normal;color:var(--ink)}
+  body[data-app="smart"] .hud b{font-size:11px;padding:0 0 0 12px;border-left:1px solid var(--line);letter-spacing:.06em}
+  body[data-app="smart"] .density-suggest{bottom:calc(var(--edge) + 52px)}
+}
+@media(max-width:760px){
+  body[data-app="smart"] .smart-panel-toggle32{right:8px;top:8px;height:36px}
+  body[data-app="smart"] .topbar{left:8px;top:8px;height:44px}
+  body[data-app="smart"] .hud-lock32{display:none}
+  body[data-app="smart"] .hud-btn32{min-height:32px}
+}
+
+/* Trạm: nhãn trạng thái + dòng lệnh + nút gọn trong một hàng (bớt chiếm chỗ ở tab Vận hành). */
+body[data-app="smart"] #stationMode32{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:6px 0 8px;font-size:12px}
+body[data-app="smart"] #stationMode32 p{margin:0}
+body[data-app="smart"] #stationMode32 button{min-height:32px;padding:0 12px;font-size:12px}
+body[data-app="smart"] #smartHud32 .hud-status{margin:6px 0 0;font-size:11px;line-height:1.35;opacity:.85}
+/* Nút trong bảng phải tối thiểu 32 px (đồng hồ ×1…+1 ngày, tab, nút thử, ô chọn). */
+body[data-app="smart"] #smartHud32 button,body[data-app="smart"] #smartHud32 select{min-height:32px}
+body[data-app="smart"] #clockHud32 button{font-size:12px}

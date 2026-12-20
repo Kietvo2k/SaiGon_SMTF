@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>City Lab · WebGPU Material Engine</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="webgpu-materials-24.css?v=31a">
+  <link rel="stylesheet" href="webgpu-materials-24.css?v=32d">
   <script type="importmap">
     {
       "imports": {
@@ -232,7 +232,9 @@
         const {startBacAssets32}=await import('./asset-loader-32.js?v=32a');
         const controller=await startBacAssets32({camera:{x:-800,z:-1950}});
         window.__bacDetailsReady=controller.whenReady;
-        await import('./webgpu-materials-24.js?v=32c');
+        // M2-DECLUTTER: dự phòng hiếm gặp khi earcut chưa sẵn sàng lúc dựng công trình nhận diện (Landmark 81): nạp lại một lần.
+        if(typeof window.earcut!=='function')await new Promise((ok,fail)=>{const tag=document.createElement('script');tag.src='vendor/earcut.min.js?retry=1';tag.onload=ok;tag.onerror=()=>fail(new Error('Không nạp được vendor/earcut.min.js'));document.head.append(tag);});
+        await import('./webgpu-materials-24.js?v=32d');
       }catch(error){
         console.error('BAC_ASSETS_ERROR',error);
         const text=document.getElementById('loaderText');

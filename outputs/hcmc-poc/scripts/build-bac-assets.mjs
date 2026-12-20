@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // M2-ASSETS — Sinh dữ liệu khu Bắc offline vào outputs/hcmc-poc/data/bac/.
-// Lọc theo đa giác khu Bắc (city-region-31.js, nguồn duy nhất), giữ đoạn nối và cầu biên,
+// M2-DECLUTTER: cảnh app=smart là một ô chữ nhật căn trục bao khu Bắc (NORTH_SQUARE_32 ở city-lock-32.js, nguồn duy nhất):
+// đường/nước/cây lấy theo ô này, nhà thường bỏ hết (chỉ giữ công trình neo + công trình signature trong ô, vd. Landmark 81).
+// Lọc theo ô khu Bắc (city-lock-32.js; đa giác city-region-31.js chỉ còn dùng để ghi lại), giữ đoạn nối và cầu biên,
 // kiểm không còn tham chiếu treo, chia ô theo lưới, chọn định dạng nhỏ hơn (JSON rút gọn / nhị phân
 // Float32 + chỉ mục JSON), nén texture WebP chất lượng 82 và ghi manifest đường dẫn + kích thước + SHA-256.
 //
@@ -178,8 +180,11 @@ async function main() {
   ensure(north && Array.isArray(north.polygon), 'city-region-31.js thiếu khu bac');
   const polygon = north.polygon;
   const bbox = north.bbox;
-  const contains = (x, z) => region.regionContains('bac', x, z);
-  const trafficContains = (x, z) => region.regionTrafficContains('bac', x, z);
+  const lockMod = await import(pathToFileURL(join(POC, 'city-lock-32.js')).href);
+  const SQ = lockMod.NORTH_SQUARE_32;
+  const square = [SQ.x0, SQ.z0, SQ.x1, SQ.z1];
+  const contains = (x, z) => lockMod.squareContains32(x, z);
+  const trafficContains = contains;
   const grid = makeGrid(bbox);
 
   const W = {
@@ -210,17 +215,21 @@ async function main() {
       for (const id of entry.ids || []) anchorIds.add(String(id));
     }
   }
+  // Công trình signature (registry, kind 'building') có tâm trong ô: Landmark 81... Nhà thường không đưa vào dữ liệu smart.
+  const signatureBuildingIds = new Set();
+  for (const entry of SR.entries) if (entry.kind === 'building') for (const id of entry.ids || []) signatureBuildingIds.add(String(id));
   const inNorthBuilding = b => {
+    if (!signatureBuildingIds.has(String(b.id))) return false;
     const center = b.center || b.c;
-    if (center && contains(center[0], center[1])) return true;
-    for (const ring of b.r || []) for (const [x, z] of ring) if (contains(x, z)) return true;
-    return false;
+    return !!center && contains(center[0], center[1]);
   };
   const anchors = [];
   const regularBuildings = [];
+  let droppedOrdinary = 0;
   for (const b of D.buildings) {
     if (anchorIds.has(String(b.id))) anchors.push(compactBuilding(b));
     else if (inNorthBuilding(b)) regularBuildings.push(compactBuilding(b));
+    else { const c = b.center || b.c; if (c && contains(c[0], c[1])) droppedOrdinary++; }
   }
   const keptBuildingIds = new Set([...anchors, ...regularBuildings].map(b => Number(b.id)));
   const oldIndexById = new Map();
@@ -400,7 +409,7 @@ async function main() {
   const SRout = { ...SR, entries: [] };
   for (const entry of SR.entries) {
     if (entry.kind === 'zone') {
-      const clipRect = [grid.minX - 400, grid.minZ - 400, grid.maxX + 400, grid.maxZ + 400];
+      const clipRect = [square[0] - 400, square[1] - 400, square[2] + 400, square[3] + 400];
       const polygons = (entry.zone?.polygons || []).map(ring => clipRingToRect(ring, clipRect)).filter(Boolean);
       if (!polygons.length) continue;
       SRout.entries.push({ ...entry, zone: { ...entry.zone, polygons } });
@@ -443,8 +452,8 @@ async function main() {
   for (const b of [...anchors, ...regularBuildings]) if (records[String(b.id)]) tagged++;
   const SMout = { ...SM, records, directTaggedBuildings: tagged, subset: { region: 'bac', source: 'data/semantic-materials-08.js' } };
 
-  // --- Mặt nước + cây xanh: cắt vào bbox khu Bắc nới 400 m ---
-  const clipRect = [grid.minX - 400, grid.minZ - 400, grid.maxX + 400, grid.maxZ + 400];
+  // --- Mặt nước + cây xanh: cắt đúng mép ô vuông khu Bắc (không nới) ---
+  const clipRect = square;
   const water = clipPolygons(D.water || [], clipRect);
   const green = clipPolygons(D.green || [], clipRect);
   const sceneMeta = { kind: 'scene-meta', v: 1, meta: D.meta, water, green, subset: { region: 'bac', clipRect, waterPolygons: water.length, greenPolygons: green.length } };
@@ -563,12 +572,14 @@ async function main() {
     region: 'bac',
     polygon,
     bbox: [grid.minX, grid.minZ, grid.maxX, grid.maxZ],
+    square: { bbox: square, size: [square[2] - square[0], square[3] - square[1]], note: 'Ô chữ nhật căn trục bao khu Bắc (city-lock-32.js NORTH_SQUARE_32); ngoài ô là nền trơn.' },
     grid: { tileM: grid.tileM, origin: [grid.minX, grid.minZ], cols: grid.cols, rows: grid.rows },
     units: 'm',
     generatedBy: 'outputs/hcmc-poc/scripts/build-bac-assets.mjs',
     sourceHashes,
     counts: {
       buildings: anchors.length + regularBuildings.length,
+      ordinaryBuildingsDropped: droppedOrdinary,
       anchorBuildings: anchors.length,
       buildingTiles: buildingTileList.length,
       roads: newDataRoads.length,
