@@ -8,6 +8,7 @@ import { formatDateTime } from '@/lib/format';
 import { groupPublicAlerts, type PublicAlertsView } from '@/lib/alerts';
 import { loadPublicAlerts } from '@/data/citizen';
 import { alertSummaryText } from './labels';
+import { LiveStatus } from './LiveStatus';
 
 export function AlertsPanel() {
   const { t, lang } = useT();
@@ -55,6 +56,7 @@ export function AlertsPanel() {
         </Button>
       </CardHeader>
       <CardContent className="space-y-3">
+        <LiveStatus />
         {loading && !data && (
           <div className="space-y-2" role="status">
             <Skeleton className="h-4 w-2/3" />

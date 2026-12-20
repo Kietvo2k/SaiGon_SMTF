@@ -25,9 +25,13 @@ export function violationLabelText(t: Translate, lang: Lang, code: string): stri
 export function statusLabelText(t: Translate, lang: Lang, status: string): string {
   // Brief M3-CITIZEN: trạng thái needs_review hiển thị đúng "Chờ cán bộ xác minh".
   if (status === 'needs_review') return t('citizen.status.needs_review');
-  if (lang === 'vi') return violationStatusLabel(status);
   const key = `citizen.status.${status}`;
   const text = t(key);
+  if (lang === 'vi') {
+    const label = violationStatusLabel(status);
+    // Catalog chưa có nhãn (vd. appealed): rơi về bảng nhãn của giao diện.
+    return label === status && text !== key ? text : label;
+  }
   return text === key ? violationStatusLabel(status) : text;
 }
 
@@ -113,6 +117,7 @@ export function statusBadgeClass(status: string): string {
       return 'border-transparent bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100';
     case 'paid':
       return 'border-transparent bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100';
+    case 'appealed':
     case 'disputed':
       return 'border-transparent bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-100';
     case 'dismissed':

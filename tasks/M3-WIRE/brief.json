@@ -1,0 +1,28 @@
+{
+  "task": "M3-WIRE",
+  "role": "code",
+  "branch": "plan12/m3-wire",
+  "worktree": "F:/File/FileLapTrinhF/SaiGon_SMTF-wt/plan12-m3-wire",
+  "baseSha": "c5032bc8e680c6c7bf14f81e3ac0721803001272",
+  "specVersion": "plan-2026-12",
+  "requirements": ["M3-CITIZEN", "M3-OFFICER", "M1-TRANSPORT"],
+  "writablePaths": [
+    "outputs/smart-traffic/web/src/",
+    "outputs/smart-traffic/web/.env.example",
+    "outputs/smart-traffic/web/vite.config.ts",
+    "server/routes/",
+    "server/router.ts",
+    "server/test/",
+    "firebase/firestore.rules",
+    "firebase/test/",
+    "tasks/M3-WIRE/"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/agent/PLAN-2026-12.md",
+    "tasks/M3-WIRE/BRIEF.md"
+  ],
+  "round": 0,
+  "edgeCase": "Cán bộ xác nhận một vi phạm needs_review thì tab công dân đổi trong 2 giây không reload; không còn request nào tới /api/v1; không có backend thì web chuyển chế độ Dữ liệu mẫu có nhãn rõ.",
+  "firstCheck": "node ../../../node_modules/typescript/bin/tsc --noEmit (trong outputs/smart-traffic/web)"
+}

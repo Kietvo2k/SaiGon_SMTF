@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
+import { CONFIG, SEED_PASSWORD, seedEmail } from '@/lib/config';
 import {
   SAMPLE_OFFICER_ID_HINTS,
   registerOfficerApplication,
@@ -19,12 +20,18 @@ import { officerErrorText } from './labels';
 
 interface AuthProps {
   notice?: string;
-  onApiLogin: (username: string, password: string) => Promise<void>;
+  /** true: đăng nhập/đăng ký bằng Firebase Auth (email); false: chế độ "Dữ liệu mẫu" cục bộ. */
+  firebase: boolean;
+  onFirebaseLogin: (email: string, password: string) => Promise<void>;
+  onFirebaseRegister: (input: { email: string; password: string; fullName: string; identityNumber: string }) => Promise<void>;
   onSample: () => void;
   onLocalRegistered: (application: OfficerApplication) => void;
 }
 
-export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }: AuthProps) {
+// Tài khoản mẫu của emulator (firebase/seed-data.mjs); chỉ hiện nút điền khi nối Firebase Emulator.
+const EMULATOR_STAFF = (['officer1', 'commander1', 'admin1'] as const).map(label => ({ label, email: seedEmail(label) }));
+
+export function OfficerAuth({ notice, firebase, onFirebaseLogin, onFirebaseRegister, onSample, onLocalRegistered }: AuthProps) {
   const { t } = useT();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [busy, setBusy] = useState(false);
@@ -38,11 +45,15 @@ export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }:
 
   const passwordBytes = useMemo(() => new TextEncoder().encode(password).length, [password]);
   const registerValid =
-    /^[A-Za-z0-9_.-]{3,32}$/.test(username.trim()) &&
+    (firebase
+      ? /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,20}$/.test(username.trim())
+      : /^[A-Za-z0-9_.-]{3,32}$/.test(username.trim())) &&
     password.length >= 8 &&
     passwordBytes <= 72 &&
     displayName.trim().length >= 2 &&
     /^\d{9,12}$/.test(sampleIdNumber.trim());
+
+  const usernameLabel = firebase ? t('officer.auth.emailLogin') : t('officer.auth.username');
 
   const switchMode = (next: 'login' | 'register') => {
     setMode(next);
@@ -54,7 +65,7 @@ export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }:
     setBusy(true);
     setError('');
     try {
-      await onApiLogin(username.trim(), password);
+      await onFirebaseLogin(username.trim(), password);
     } catch (err) {
       setError(officerErrorText(t, err));
     } finally {
@@ -68,6 +79,15 @@ export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }:
     setBusy(true);
     setError('');
     try {
+      if (firebase) {
+        await onFirebaseRegister({
+          email: username.trim(),
+          password,
+          fullName: displayName.trim(),
+          identityNumber: sampleIdNumber.trim()
+        });
+        return;
+      }
       const application = registerOfficerApplication({
         username,
         password,
@@ -127,10 +147,14 @@ export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }:
               </button>
             </div>
 
-            {mode === 'login' ? (
+            {mode === 'login' && !firebase ? (
+              <p className="rounded-lg border bg-muted px-3 py-2 text-sm text-muted-foreground" role="status" data-testid="login-needs-server">
+                {t('officer.auth.loginNeedsServer')}
+              </p>
+            ) : mode === 'login' ? (
               <form className="max-w-md space-y-3" onSubmit={submitLogin}>
                 <div className="space-y-1.5">
-                  <Label htmlFor="officer-login-username">{t('officer.auth.username')}</Label>
+                  <Label htmlFor="officer-login-username">{usernameLabel}</Label>
                   <Input
                     id="officer-login-username"
                     value={username}
@@ -150,16 +174,32 @@ export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }:
                     required
                   />
                 </div>
-                <p className="text-xs text-muted-foreground">{t('officer.auth.loginHint')}</p>
-                <Button type="submit" disabled={busy}>
-                  {busy ? t('officer.auth.loggingIn') : t('officer.auth.login')}
-                </Button>
+                {!firebase && <p className="text-xs text-muted-foreground">{t('officer.auth.loginHint')}</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="submit" disabled={busy}>
+                    {busy ? t('officer.auth.loggingIn') : t('officer.auth.login')}
+                  </Button>
+                  {firebase && CONFIG.useEmulator && EMULATOR_STAFF.map(item => (
+                    <Button
+                      key={item.label}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setUsername(item.email);
+                        setPassword(SEED_PASSWORD);
+                      }}
+                    >
+                      {item.label}
+                    </Button>
+                  ))}
+                </div>
               </form>
             ) : (
               <form className="max-w-md space-y-3" onSubmit={submitRegister}>
                 <p className="text-sm text-muted-foreground">{t('officer.auth.registerIntro')}</p>
                 <div className="space-y-1.5">
-                  <Label htmlFor="officer-register-username">{t('officer.auth.username')}</Label>
+                  <Label htmlFor="officer-register-username">{usernameLabel}</Label>
                   <Input
                     id="officer-register-username"
                     value={username}
@@ -178,6 +218,7 @@ export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }:
                     required
                   />
                 </div>
+                {!firebase && (
                 <div className="space-y-1.5">
                   <Label htmlFor="officer-register-email">{t('officer.auth.email')}</Label>
                   <Input
@@ -188,6 +229,7 @@ export function OfficerAuth({ notice, onApiLogin, onSample, onLocalRegistered }:
                     autoComplete="email"
                   />
                 </div>
+                )}
                 <div className="space-y-1.5">
                   <Label htmlFor="officer-register-sample-id">{t('officer.auth.sampleId')}</Label>
                   <Input

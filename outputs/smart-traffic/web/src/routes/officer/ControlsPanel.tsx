@@ -175,6 +175,12 @@ export function ControlsPanel({
             </p>
           </div>
 
+          {busy && adapter.kind === 'api' && (
+            <p className="rounded-lg border bg-muted px-3 py-2 text-sm text-muted-foreground" role="status" data-testid="command-pending">
+              {t('officer.controls.pending')}
+            </p>
+          )}
+
           {flash && (
             <p
               className={

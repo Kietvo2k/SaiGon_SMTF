@@ -7,12 +7,13 @@ import { Separator } from '@/components/ui/separator';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { ApiError, loadToken, saveToken } from '@/lib/api';
+import { createAccount, currentSession, signInWithEmail, signOutSession, useDataMode } from '@/lib/backend';
+import { DataModeBanner } from '@/components/DataModeBanner';
+import { createFirebaseOfficerAdapter, registerOfficerOnServer } from '@/data/officer-firebase';
 import {
   canControlSignals,
-  createApiOfficerAdapter,
   createLocalOfficerAdapter,
   createSampleOfficerAdapter,
-  loginOfficerWithApi,
   officerTabsForRole,
   type OfficerAccount,
   type OfficerApplication,
@@ -40,7 +41,7 @@ const TAB_LABEL_KEY: Record<OfficerTabKey, string> = {
 
 type Session =
   | { kind: 'none' }
-  | { kind: 'api'; token: string }
+  | { kind: 'firebase' }
   | { kind: 'local'; uid: string }
   | { kind: 'sample' };
 
@@ -54,12 +55,13 @@ function initialSession(): Session {
   if (!token) return { kind: 'none' };
   if (token === 'sample') return { kind: 'sample' };
   if (token.startsWith('local:')) return { kind: 'local', uid: token.slice('local:'.length) };
-  return { kind: 'api', token };
+  return { kind: 'firebase' };   // cờ phiên Firebase của tab; xác nhận lại bằng currentSession()
 }
 
 export function OfficerApp() {
   const { t } = useT();
   const location = useLocation();
+  const mode = useDataMode();
   const [session, setSession] = useState<Session>(() => initialSession());
   const [account, setAccount] = useState<OfficerAccount | null>(null);
   const [checking, setChecking] = useState(false);
@@ -70,6 +72,7 @@ export function OfficerApp() {
   const [accountCheck, setAccountCheck] = useState(0);
 
   const endSession = useCallback((nextNotice?: Notice) => {
+    void signOutSession();
     saveToken('officer', null);
     setSession({ kind: 'none' });
     setAccount(null);
@@ -78,13 +81,26 @@ export function OfficerApp() {
   }, []);
 
   const adapter: OfficerDataPort = useMemo(() => {
-    if (session.kind === 'api') {
-      return createApiOfficerAdapter(session.token, () => endSession({ key: 'officer.error.session' }));
-    }
+    if (session.kind === 'firebase') return createFirebaseOfficerAdapter();
     if (session.kind === 'local') return createLocalOfficerAdapter(session.uid);
-    if (session.kind === 'sample') return createSampleOfficerAdapter();
-    return createApiOfficerAdapter(null);
-  }, [session, endSession]);
+    return createSampleOfficerAdapter();
+  }, [session]);
+
+  // Phiên Firebase chỉ giữ khi tab còn đăng nhập thật; không có máy chủ thì bỏ cờ phiên.
+  useEffect(() => {
+    if (session.kind !== 'firebase' || mode === 'checking') return undefined;
+    let alive = true;
+    if (mode === 'sample') {
+      endSession({ key: 'mode.sample.body' });
+      return undefined;
+    }
+    currentSession().then(found => {
+      if (alive && !found) endSession();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [session.kind, mode, endSession]);
 
   // Nạp tài khoản theo phiên. Tài khoản chưa duyệt/bị từ chối vẫn ở lại màn trạng thái hồ sơ.
   useEffect(() => {
@@ -124,7 +140,6 @@ export function OfficerApp() {
 
   // Luồng sự kiện từ adapter: cập nhật KPI trực tiếp, các thay đổi khác gom thành một nhịp tải lại.
   // Không còn polling 5/15/30 s; khi tab hiện lại thì tải lại một lần để bù sự kiện có thể đã lỡ.
-  // TODO(M1-TRANSPORT): nhận lại từ TrafficTransport (snapshot + sự kiện seq + resync) thay adapter cũ.
   useEffect(() => {
     if (session.kind === 'none') return undefined;
     const stop = adapter.subscribe(event => {
@@ -165,11 +180,19 @@ export function OfficerApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adapter, tabs.length, tick]);
 
-  const handleApiLogin = async (username: string, password: string) => {
-    const body = await loginOfficerWithApi(username, password);
-    saveToken('officer', body.token);
+  const handleFirebaseLogin = async (email: string, password: string) => {
+    await signInWithEmail(email, password);
+    saveToken('officer', 'fb');
     setNotice({});
-    setSession({ kind: 'api', token: body.token });
+    setSession({ kind: 'firebase' });
+  };
+
+  const handleFirebaseRegister = async (input: { email: string; password: string; fullName: string; identityNumber: string }) => {
+    await createAccount(input.email, input.password, input.fullName);
+    await registerOfficerOnServer({ identityNumber: input.identityNumber, fullName: input.fullName });
+    saveToken('officer', 'fb');
+    setNotice({});
+    setSession({ kind: 'firebase' });
   };
 
   const handleSample = () => {
@@ -193,12 +216,19 @@ export function OfficerApp() {
 
   if (session.kind === 'none') {
     return (
-      <OfficerAuth
-        notice={noticeText}
-        onApiLogin={handleApiLogin}
-        onSample={handleSample}
-        onLocalRegistered={handleLocalRegistered}
-      />
+      <div className="space-y-3">
+        <DataModeBanner mode={mode} />
+        {mode !== 'checking' && (
+          <OfficerAuth
+            notice={noticeText}
+            firebase={mode === 'firebase'}
+            onFirebaseLogin={handleFirebaseLogin}
+            onFirebaseRegister={handleFirebaseRegister}
+            onSample={handleSample}
+            onLocalRegistered={handleLocalRegistered}
+          />
+        )}
+      </div>
     );
   }
 
@@ -257,6 +287,8 @@ export function OfficerApp() {
           </Button>
         </div>
       </div>
+
+      <DataModeBanner mode={session.kind === 'firebase' ? 'firebase' : 'sample'} />
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Badge variant="secondary">{roleText(t, account.role)}</Badge>
