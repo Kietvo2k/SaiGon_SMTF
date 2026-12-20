@@ -20,7 +20,7 @@ import {
 
 interface Props {
   violations: CitizenViolation[];
-  onOpen: (id: string) => void;
+  onOpen: (id: string, focus?: 'pay') => void;
 }
 
 export function ViolationsSection({ violations, onOpen }: Props) {
@@ -124,7 +124,7 @@ export function ViolationsSection({ violations, onOpen }: Props) {
                             type="button"
                             size="sm"
                             data-testid={`pay-${violation.id}`}
-                            onClick={() => onOpen(violation.id)}
+                            onClick={() => onOpen(violation.id, 'pay')}
                           >
                             <QrCode className="h-4 w-4" aria-hidden="true" />
                             {t('citizen.pay.title')}

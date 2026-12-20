@@ -165,7 +165,6 @@ export function ViolationsPanel({ adapter, tick }: { adapter: OfficerDataPort; t
             <p className="text-sm text-muted-foreground" data-testid="violations-total">
               {t('officer.violations.total', { n: total })}
             </p>
-            <p className="text-xs text-muted-foreground">{t('officer.violations.onlyValid')}</p>
           </div>
 
           {flash && (
@@ -187,7 +186,7 @@ export function ViolationsPanel({ adapter, tick }: { adapter: OfficerDataPort; t
           )}
 
           <div className="rounded-lg border">
-            <Table aria-label={t('officer.violations.title')}>
+            <Table aria-label={t('officer.violations.title')} className="stack-table">
               <TableHeader>
                 <TableRow>
                   <TableHead className="hidden sm:table-cell">{t('officer.violations.col.code')}</TableHead>
@@ -203,7 +202,7 @@ export function ViolationsPanel({ adapter, tick }: { adapter: OfficerDataPort; t
               <TableBody>
                 {items.map(violation => (
                   <TableRow key={violation.id} data-violation-id={violation.id} data-status={violation.status}>
-                    <TableCell className="hidden font-mono text-xs sm:table-cell">{violation.id}</TableCell>
+                    <TableCell className="stack-hide hidden font-mono text-xs sm:table-cell">{violation.id}</TableCell>
                     <TableCell>
                       <span className="font-mono text-xs">{violation.plate}</span>
                       {violation.priority_flag && (
@@ -215,17 +214,19 @@ export function ViolationsPanel({ adapter, tick }: { adapter: OfficerDataPort; t
                     <TableCell className="max-w-56 whitespace-normal">
                       {violationLabelText(t, lang, violation.violation_code)}
                     </TableCell>
-                    <TableCell className="hidden whitespace-nowrap text-xs lg:table-cell">
+                    <TableCell data-label={t('officer.violations.col.time')} className="hidden whitespace-nowrap text-xs lg:table-cell">
                       {formatDateTime(violation.occurred_at)}
                     </TableCell>
-                    <TableCell className="hidden font-mono text-xs md:table-cell">{violation.node_id}</TableCell>
-                    <TableCell className="hidden xl:table-cell">
+                    <TableCell data-label={t('officer.violations.col.junction')} className="hidden font-mono text-xs md:table-cell">{violation.node_id}</TableCell>
+                    <TableCell data-label={t('officer.violations.col.fine')} className="hidden xl:table-cell">
+<div className="min-w-0">
                       <span className="block text-xs">{penaltyText(t, violation.penalty)}</span>
                       {penaltyDetailText(t, violation.penalty) && (
                         <span className="block text-[11px] text-muted-foreground">
                           {penaltyDetailText(t, violation.penalty)}
                         </span>
                       )}
+</div>
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1">

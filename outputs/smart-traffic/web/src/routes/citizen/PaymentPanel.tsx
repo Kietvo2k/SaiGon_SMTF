@@ -69,7 +69,7 @@ export function PaymentPanel({ profileId, violation, adapter, onData, onPaid }: 
   return (
     <section
       aria-label={t('citizen.pay.title')}
-      className="rounded-lg border bg-secondary/30 p-4"
+      className="scroll-mt-20 rounded-lg border bg-secondary/30 p-4"
       data-testid="payment-panel"
     >
       <h3 className="text-base font-semibold">{t('citizen.pay.title')}</h3>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useT } from '@/i18n';
 import type {
@@ -19,7 +19,7 @@ import type { FlashMessage } from './types';
 
 type View =
   | { kind: 'home' }
-  | { kind: 'violation'; id: string }
+  | { kind: 'violation'; id: string; focus?: 'pay' }
   | { kind: 'receipts' }
   | { kind: 'receipt'; paymentId: string };
 
@@ -45,6 +45,23 @@ export function DashboardContent({
   const { t } = useT();
   const [view, setView] = useState<View>({ kind: 'home' });
   const [flash, setFlash] = useState<FlashMessage | null>(null);
+
+  // Đổi màn hình trong tab thì cuộn về đầu; mở từ nút "Nộp phạt VietQR" thì cuộn tới khung nộp phạt.
+  useEffect(() => {
+    if (view.kind === 'violation' && view.focus === 'pay') {
+      const panel = document.querySelector('[data-testid="payment-panel"]');
+      if (panel) {
+        panel.scrollIntoView({ block: 'start' });
+        return;
+      }
+    }
+    window.scrollTo(0, 0);
+  }, [view]);
+
+  const goHome = () => {
+    setFlash(null);
+    setView({ kind: 'home' });
+  };
 
   const handlePaid = (payment: CitizenPayment) => {
     setFlash({ ok: true, text: t('citizen.pay.done', { id: payment.id }) });
@@ -79,7 +96,7 @@ export function DashboardContent({
             payment={payment}
             adapter={adapter}
             onData={onData}
-            onBack={() => setView({ kind: 'home' })}
+            onBack={goHome}
             onPaid={handlePaid}
             onOpenReceipt={paymentId => setView({ kind: 'receipt', paymentId })}
           />
@@ -94,7 +111,7 @@ export function DashboardContent({
         {banner}
         <ReceiptList
           data={data}
-          onBack={() => setView({ kind: 'home' })}
+          onBack={goHome}
           onOpen={paymentId => setView({ kind: 'receipt', paymentId })}
         />
       </div>
@@ -161,7 +178,7 @@ export function DashboardContent({
         </Button>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-4 lg:grid-cols-2">
         <PlatesPanel
           profileId={profileId}
           data={data}
@@ -179,7 +196,7 @@ export function DashboardContent({
 
       <ViolationsSection
         violations={data.violations}
-        onOpen={id => setView({ kind: 'violation', id })}
+        onOpen={(id, focus) => setView({ kind: 'violation', id, focus })}
       />
 
       <PenaltySchedule />
